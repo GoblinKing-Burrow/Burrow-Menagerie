@@ -1,0 +1,16 @@
+{
+  "name": "burrow-menagerie",
+  "version": "2026.12.04",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "node --check server/index.mjs && node --check ui/control.js && node --check ui/settings.js && node --check ui/archive.js && node --check ui/visit-log.js"
+  },
+  "devDependencies": {
+    "jsdom": "30.0.1"
+  }
+}

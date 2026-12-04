@@ -1,0 +1,92 @@
+# Resident profiles
+
+Manage residents in **Settings → Menagerie**. The resident selector stays above the section menu. Each resident has **Details**, **Profile documents**, and **Dreams** sections.
+
+## Details
+
+**Displayed name** is the name shown in the interface. The stable **Resident ID** is chosen at creation and is not an editable name field afterward. IDs allow up to 96 characters; displayed names allow up to 64.
+
+Creation requires an available **Provider** and **Model**. To change an existing resident's conversation model or tuning, use the normal chat controls. Dream model selection is separate.
+
+### Capabilities and placement
+
+- **A2A** allows the resident's agent-to-agent capability. It starts on.
+- **Forge** allows the resident's Forge capability. It starts on; it does not generate an image merely because you enable it or save a profile.
+- **Show in Agents** places the resident in the native Agents panel instead of the separate Menagerie panel. It starts off. Moving between panels retains the same identity, sessions and model selection.
+
+There is no **Show in Chat** switch. Enabled residents use native main chat regardless of their panel placement. Resident profiles remain in Menagerie, not the ordinary **Settings → Agents** editor.
+
+Menagerie residents do not gain ordinary engineering tools, filesystem access, Brains, MCP tools or skills through these controls. See [Tools and permissions](tools.md) for the resident tool surface.
+
+### Optional owner
+
+Choose an enabled nonresident agent in **Owner**, or choose **Independent resident** to leave the resident unassigned. Save with **Save resident**; selecting an owner does not immediately assign it.
+
+The operator and the saved owning agent may edit the resident's Soul and Orientation. An independent resident has no agent editor, including itself. Owning-agent profile edits cannot rename the resident, change capabilities, assign another owner or edit its notebook through the profile tool.
+
+The saved parent can also use [inventory tools](tools.md#menagerie_inventory) with the resident's `agentId`, including conflict-guarded edits/removal. It does not gain notebook access or the ability to send exchanges as the resident. Reassignment removes this inventory authority on the next admission, including a retry.
+
+A saved owner that becomes disabled or unavailable stays recorded until you change or remove it. If the directory fails, the current owner is preserved and **Retry loading owners** reloads the choices without discarding other Details edits.
+
+## Delete a resident
+
+In **Details**, only the operator can select **Delete resident**. Confirm the displayed name and ID before proceeding. Deletion is permanent and retires the ID; it removes the resident’s own chats, portrait, schedules and personal records, but preserves shared history and other agents’ records. Return outstanding loans and wait for active or queued work first. This needs compatible Burrow Core; see [deletion scope and recovery](api.md#permanently-delete-a-resident).
+
+## Current assignments in agent context
+
+In Development 2026.11.28, the factual directory is supplied on ordinary native turns and lists all saved names, IDs, and assigned agent names/IDs or **Independent**. Earlier addressed-only builds omit it on unrelated turns. Roleplay and outgoing visit guidance remain participant-scoped. The directory includes no biography, notebook, inventory, interaction history or visit logs.
+
+## Soul and Orientation
+
+In **Profile documents**, choose **SOUL.md** or **ORIENTATION.md**:
+
+- **Soul** holds the resident's identity and voice.
+- **Orientation** provides light context and guidance from the operator or owner.
+
+Both documents start empty and can remain empty. Each allows up to 100,000 characters. These are resident documents, not ordinary engineering Rules or workspace files.
+
+Click **Save profile documents** to save the document form. Switching document tabs does not save automatically. This save scope contains both documents and does not save Details or Dream configuration.
+
+Saved documents and the current notebook and inventory enter subsequent native resident turns. Saving a profile does not rewrite old messages.
+
+## Avatar and original reference photo
+
+These serve different purposes:
+
+- The **avatar** is the compact display image used in resident cards and selectors. **Change** selects an image; you can also paste into its image control. Burrow optimizes it. **Remove image** clears it.
+- The **Reference photo** keeps the original PNG, JPEG or WebP image in Core's canonical agent reference store. Use **Upload** or **Replace**, **Paste**, or **Remove reference photo**. The maximum original file size is 20 MiB.
+
+Save a new resident before adding either image. Image uploads, replacements and removals save immediately; **Discard changes** on a form does not undo them. Changing one image does not replace the other.
+
+If the Paste button cannot access your clipboard, focus the reference-photo area and press **Ctrl+V** or **⌘V**. If an existing photo cannot load, use **Retry loading reference photo**; mutation controls stay locked until the load succeeds.
+
+## Save deliberately
+
+Details uses **Save resident**; documents use **Save profile documents**; Dreams uses **Save Dream configuration**. Each form has **Discard changes**. The host handles navigation away from dirty Settings forms; choose whether to save, discard or stay when prompted.
+
+A failed save retains the draft for retry. If the interface reports that saving succeeded but refreshing failed, the change may already be stored: refresh or reopen the resident before treating it as unsaved. Do not expect unsaved drafts to survive a page reload.
+
+Next: [Notebook and inventory](notebook-and-inventory.md) · [Dreams](dreams.md) · [Troubleshooting](troubleshooting.md)
+
+## Autonomous visits
+
+Open **Settings → Menagerie → Autonomous visits** to configure optional companion visits. This is a global setting, not a per-resident editor. It is **off by default**. The defaults are a **20-minute** minimum work duration, **25%** chance and **240-minute** time between visits. Change the fields, then choose **Save visit settings**; edits do not autosave or immediately dispatch a visit. **Discard changes** restores saved values, and failed saves retain the draft.
+
+A visit opportunity follows a successfully completed operator-origin `operator-chat` or `queue_next` run, or an agent-origin `a2a` run, that meets the duration threshold. This includes substantial delegated A2A work. The owning agent must be an enabled ordinary agent with an enabled owned resident whose A2A capability is enabled. Menagerie chooses at most one eligible resident per opportunity. Failed work, mod-owned autonomous visit turns, scheduled runs and other background work do not generate new opportunities.
+
+The same duration and chance gates apply to A2A. There is no text classifier separating work from social messages: an unusually long unrelated social A2A run can qualify. Actual owner/resident contact updates that pair's cooldown first, suppressing another visit to that companion. Neither meeting the duration threshold nor receiving a successful turn receipt guarantees a visit.
+
+Both agents must be idle before dispatch. A pending opportunity can wait until a later completion notification or mod startup; elapsed time alone no longer discards it. Catch-up on an initialized feed also accepts older eligible completions. First-ever activation still skips retained historical completions. A newer actual owner/resident interaction, disabling visits, or an unavailable/changed relationship retires an unsubmitted opportunity. A completed A2A exchange between owner and resident, in either direction, starts the pair's cooldown; completion of the prompted visit turn alone is not proof that an exchange happened.
+
+The owner receives a native turn in a mod-created visit session, separate from the operator work session, and is directed to use normal A2A, not an operator reply or invented dialogue. Repeated autonomous visits to the same resident reuse that owner/resident session, including after mod reloads; different owners and residents remain isolated. Each eligible completion still submits its own idempotent turn. Old per-event sessions are retained, not merged or deleted. The [Public Menagerie companion skill](https://github.com/GoblinKing-Burrow/Burrow-Skills/blob/main/burrow-menagerie/SKILL.md) supplies a usage reference when loaded. Its declared source and the mod’s visit prompt are separate. The visit prompt and journal tool guidance direct visitors to read their recent visitor journal first and record one factual recap after actual contact, for automatic and operator-requested/manual visits. Retries reuse the same operation key and input. Activities are optional; visitor and resident shape the encounter together. Visit guidance keeps dialogue naturally in character and routine journal/inventory bookkeeping out of the conversation without skipping the required writes. Operational boundaries are explained when they materially affect the interaction; this does not hide errors or override an operator request to discuss records. No gift or shared interaction record is required. Established accepted lasting gifts still call for same-turn recording with the appropriate world-state tools and supplied provenance. If the journal tool is unavailable, the agent can converse without claiming a record was saved. Residents retain their normal capability restrictions.
+
+Disabling visits removes opportunities not yet submitted. It does not cancel an accepted turn or discard an uncertain submission receipt. After an ambiguous response, Menagerie retries the identical idempotent request up to three attempts, then retains the reservation for investigation rather than risking a duplicate. Do not clear mod state to retry. See [troubleshooting](troubleshooting.md#an-autonomous-visit-does-not-happen).
+
+For read-only decision history, use the [visit diagnostics endpoint](api.md#autonomous-visits). It retains the last 200 decisions and independent pending reasons; it is not a new Settings panel or a replay control.
+
+Current Core must provide the run-completion feed, activity inspection, native session creation and external-turn submission/read contracts. Updating the mod alone cannot add these host capabilities. See [compatibility](development.md#compatibility-contracts).
+
+
+
+
+When the current outgoing recipient set includes an addressed Menagerie resident, the sender also receives the small `menagerie-visit` context record. It encourages natural interaction while leaving the resident free to decline. It does not impose an exchange count, replace identity, grant tools, or attach Menagerie guidance to unrelated operator turns. This is selected from trusted routing metadata, not message-text matching.

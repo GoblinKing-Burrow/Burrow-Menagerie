@@ -1,0 +1,67 @@
+{
+  "id": "burrow-menagerie",
+  "name": "Menagerie",
+  "version": "2026.12.04",
+  "server": "server/index.mjs",
+  "ui": {
+    "control": "ui/control.js",
+    "settings": "ui/settings.js",
+    "archive": "ui/archive.js"
+  },
+  "contributions": {
+    "settings": [
+      {
+        "id": "details",
+        "navigation": {
+          "title": "Details",
+          "description": "Resident identity, capabilities and images."
+        },
+        "primary": {
+          "title": "Details",
+          "capability": "settingsUi"
+        }
+      },
+      {
+        "id": "profile-documents",
+        "navigation": {
+          "title": "Profile documents",
+          "description": "Resident Soul and operator Orientation."
+        },
+        "primary": {
+          "title": "Profile documents",
+          "capability": "settingsUi"
+        }
+      },
+      {
+        "id": "dreams",
+        "navigation": {
+          "title": "Dreams",
+          "description": "Resident Dream schedule, model and reflection prompt."
+        },
+        "primary": {
+          "title": "Dreams",
+          "capability": "settingsUi"
+        }
+      },
+      {
+        "id": "autonomous-visits",
+        "navigation": {
+          "title": "Autonomous visits",
+          "description": "Configure optional companion visits after completed work."
+        },
+        "primary": {
+          "title": "Autonomous visits",
+          "capability": "settingsUi"
+        }
+      }
+    ]
+  },
+  "managedSkills": [
+    {
+      "id": "burrow-menagerie",
+      "repository": "https://github.com/GoblinKing-Burrow/Burrow-Skills.git",
+      "path": "burrow-menagerie"
+    }
+  ],
+  "minCoreVersion": "2026.11.26.2"
+}
