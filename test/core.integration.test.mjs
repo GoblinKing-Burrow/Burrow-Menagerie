@@ -28,7 +28,9 @@ function assertNoCurrentSharedRoleplay(body, { disabled = false } = {}) {
 }
 const party = agentId => ({ kind: 'agent', agentId });
 const toolNames = ['menagerie_profile', 'menagerie_notebook', 'menagerie_inventory', 'menagerie_exchange', 'menagerie_registry', 'menagerie_interaction', 'menagerie_visit_log', 'menagerie_dream'].sort();
-const nativeTools = ['agent_send_message', 'agents_list', 'attachment_view', 'forge_attach_artifact', 'forge_catalog', 'forge_create_job', 'forge_inspect_job', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_list_jobs', 'forge_move_gallery_image', 'mod_agent_tool'].sort();
+// Core's resident A2A capability includes persistent group conversations.
+// Keep the exact list so unexpected engineering tools still fail acceptance.
+const nativeTools = ['agent_send_message', 'agents_list', 'attachment_view', 'forge_attach_artifact', 'forge_catalog', 'forge_create_job', 'forge_inspect_job', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_list_jobs', 'forge_move_gallery_image', 'group_chats_create', 'group_chats_list', 'group_chats_read', 'group_chats_send', 'mod_agent_tool'].sort();
 const routes = [
   'GET /residents', 'POST /residents', 'GET /residents/:agentId', 'PUT /residents/:agentId', 'DELETE /residents/:agentId', 'GET /models', 'GET /owner-agents',
   'PUT /residents/:agentId/avatar', 'GET /residents/:agentId/reference-image', 'PUT /residents/:agentId/reference-image', 'DELETE /residents/:agentId/reference-image',

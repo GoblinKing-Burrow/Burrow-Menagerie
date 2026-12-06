@@ -1,7 +1,7 @@
 {
   "id": "burrow-menagerie",
   "name": "Menagerie",
-  "version": "2026.12.05",
+  "version": "2026.12.06",
   "server": "server/index.mjs",
   "ui": {
     "control": "ui/control.js",
