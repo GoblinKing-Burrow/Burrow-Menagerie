@@ -12,7 +12,7 @@ Follow the [installation guide](getting-started.md#install-and-enable). Do not s
 
 `menagerie_native_contract_unavailable` means the Core build lacks required mod-owned lifecycle or context support. Menagerie needs owned identity operations, per-resident context and shared mod context; it does not fall back to creating ordinary engineering agents.
 
-Use compatible Core and UI builds. Updating only Menagerie cannot add host APIs. There is no declared numeric minimum Core version to use as a compatibility shortcut.
+Use compatible Core and UI builds. Updating only Menagerie cannot add host APIs. This release declares Core **2026.12.07 or later**; update Core first. Older builds lack participant-add or group sender metadata needed by persistent visits.
 
 `menagerie_visits_contract_unavailable` means run-feed, activity, session-create or turn APIs are missing. These are activation requirements even when Autonomous visits is off. Use a matching Core build rather than bypassing activation checks.
 

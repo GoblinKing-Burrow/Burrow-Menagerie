@@ -1,0 +1,56 @@
+// Menagerie owns only prompt receipts. The agent owns room discovery and tools;
+// no channel IDs, membership ledger or room API belongs in this adapter.
+export const ROOM_PROMPTS_SETTING_KEY = 'room-prompts/v1';
+export const MENAGERIE_ROOM_GUIDANCE = `For assigned-resident visits, use your persistent group room named "Menagerie - <Agent>" (replace <Agent> with your own agent name). Discover and reuse it with the existing group tools; create it only if absent, including yourself and your assigned residents. Add missing assigned residents with group_chats_add_participants using channelId and participantAgentIds; this is add-only, so preserve existing members. Speak through the group tools in that same room, not a private A2A thread, an operator reply or a simulated conversation. The room conversation is the running log; do not copy or migrate private history. The existing visitor journal remains separate: consult recent visits before contact and record one factual recap only after actual contact. Never treat room creation, membership or an invitation as completed contact.`;
+
+export function createRoomPrompts(context, { residents, ownerAgents }) {
+  return async function sync() {
+    const records = await residents();
+    const state = await context.settings.get(ROOM_PROMPTS_SETTING_KEY, { version: 1, owners: [] });
+    if (state?.version !== 1 || !Array.isArray(state.owners)) throw Error('invalid_room_prompts_state');
+    if (!records.some(r => r.ownerAgentId) && !state.owners.length) return;
+    const directory = await ownerAgents();
+    const save = () => context.settings.set(ROOM_PROMPTS_SETTING_KEY, structuredClone(state));
+    const ids = new Set([...state.owners.map(r => r.agentId), ...records.map(r => r.ownerAgentId).filter(Boolean)]);
+    for (const agentId of ids) {
+      try {
+        const agent = directory.find(a => a.id === agentId);
+        const assigned = records.filter(r => r.ownerAgentId === agentId).map(r => r.agentId).sort();
+        const signature = JSON.stringify([agent?.name ?? agentId, assigned]);
+        let receipt = state.owners.find(r => r.agentId === agentId);
+        // Accepted prompts do not repeat at startup. Failed native turns may
+        // retry on a later assignment save/restart, with a new durable key.
+        if (receipt?.turnId && !receipt.done && receipt.signature === signature) {
+          const turn = await context.agents.turns.read(receipt.turnId);
+          if (turn.id !== receipt.turnId || turn.agentId !== agentId) throw Error('invalid_room_prompt_turn');
+          if (turn.status === 'succeeded') { receipt.done = true; await save(); }
+          else if (['failed', 'cancelled', 'interrupted'].includes(turn.status)) {
+            receipt.turnId = null; receipt.attempt++; await save();
+          } else continue;
+        }
+        if (!receipt || (receipt.signature !== signature && (receipt.done || receipt.turnId || !receipt.message))) {
+          const generation = (receipt?.generation ?? 0) + 1;
+          const next = { agentId, signature, generation, attempt: 0, turnId: null, done: !assigned.length,
+            message: assigned.length ? `Set up your Menagerie room for your current saved assignment. Your agent name is ${JSON.stringify(agent?.name ?? agentId)}; your agent ID is ${JSON.stringify(agentId)}; assigned resident agent IDs: ${JSON.stringify(assigned)}. This is an assignment snapshot; check the current saved resident directory before acting and use its current roster if assignments have changed. ${MENAGERIE_ROOM_GUIDANCE} This is room setup only, not a visit: do not start a conversation with residents or record a visit.` : null };
+          if (receipt) state.owners[state.owners.indexOf(receipt)] = next;
+          else state.owners.push(next);
+          receipt = next; await save();
+        }
+        if (receipt.done || !agent?.enabled) continue;
+        // Frozen message + keys precede dispatch. Lost acknowledgements replay
+        // exactly the same turn, even if assignments changed in the meantime.
+        const session = await context.agents.sessions.create({ agentId, idempotencyKey: 'menagerie-room-setup:v1' });
+        if (!session?.sessionId || session.agentId !== agentId) throw Error('invalid_room_prompt_session');
+        const result = await context.agents.turns.submit({ agentId, sessionId: session.sessionId,
+          idempotencyKey: `menagerie-room-setup:v1:${receipt.generation}:${receipt.attempt}`, message: receipt.message });
+        if (!result?.turn?.id || result.turn.agentId !== agentId) throw Error('invalid_room_prompt_turn');
+        receipt.turnId = result.turn.id; await save();
+        if (receipt.signature !== signature) return sync();
+      } catch {
+        // Assignment is already saved. Retain intent for an exact retry, not a
+        // rollback or a claim that the room exists.
+        context.logger?.error?.('menagerie_room_prompt_failed', { agentId });
+      }
+    }
+  };
+}

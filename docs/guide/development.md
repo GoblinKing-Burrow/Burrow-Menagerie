@@ -10,7 +10,7 @@ Activation also requires `context.agents.runs.list/activity/onCompleted`, `conte
 
 The full feature set also uses Core's safe model and agent catalogs, canonical owned-agent reference-image delegates, native turn submission/read APIs, conversation inventory/turn APIs, operator timezone and ordinary scheduler jobs. The matching UI provides native resident selection/chat, Settings document/form layouts, guarded navigation, owner entity selection, avatar optimization and shared Archive controls. Some older UI hosts offer limited inline/layout fallback; that is not a substitute for the required Core contracts.
 
-The manifest has no supported numeric `minCoreVersion` declaration. Do not infer compatibility from a calendar version alone. Check installed Core, UI and Menagerie together. The package declares Node.js **22.13 or newer**; its development workflow uses Node.js 24.
+The manifest requires Core **2026.12.07 or later**. Update Core first: room prompts require `group_chats_list/create/read/send`, `group_chats_add_participants`, and actual sender identity in group-completion metadata for pair cooldowns. Older hosts are not supported by this release. The date-only minimum accepts Public calendar versions as well as Development revisions; it does not require a Development-only revision. Verify the installed Core contains these coordinated capabilities rather than relying on the Mod update alone. The package declares Node.js **22.13 or newer**; its development workflow uses Node.js 24.
 
 ## Fresh resident context
 

@@ -1,3 +1,4 @@
+import { MENAGERIE_ROOM_GUIDANCE } from './rooms.mjs';
 // Shared by every agent while this mod is enabled; no resident-specific identity.
 export const MENAGERIE_ROLEPLAY_GUIDANCE = `Shared fiction and roleplay
 
@@ -15,5 +16,7 @@ Fictional events are not claims that real tools ran or systems changed. Use the 
 
 
 export const MENAGERIE_VISIT_GUIDANCE = `Menagerie visit (sender)
+
+${MENAGERIE_ROOM_GUIDANCE}
 
 Continue naturally with the resident you contacted. Activities are optional; the visitor and resident shape the encounter together. Respond to their reactions and leave them free to join, redirect, or decline. Describe your actions, not theirs. Follow the interaction while there is something to engage with, without a fixed exchange count or unnecessary follow-ups. Respect the current request and keep routine bookkeeping out of the conversation.`;

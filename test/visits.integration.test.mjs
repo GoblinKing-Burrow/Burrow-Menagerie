@@ -1,63 +1,143 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAcceptanceHost, nativeBackendAvailability, nativeCall, until, backendRoot, targetRoot } from '../scripts/acceptance-host.mjs';
+import { createAcceptanceHost, nativeBackendAvailability, nativeCall, until, backendRoot, targetRoot, currentTask } from '../scripts/acceptance-host.mjs';
 import { VISITS_SETTING_KEY } from '../server/visits.mjs';
+import { ROOM_PROMPTS_SETTING_KEY } from '../server/rooms.mjs';
 
 const available = await nativeBackendAvailability();
 const skip = !available.available ? available.reason : !process.env.BURROW_POSTGRES_TEST_URL
   ? `Requires owned disposable PostgreSQL: from ${backendRoot}, BURROW_TEST_DISPOSABLE_POSTGRES=1 npm run test:files -- ${targetRoot}/test/visits.integration.test.mjs` : false;
 
-test('real child recovers delayed Core completion, retains decisions in PostgreSQL and sends one native companion A2A', { skip, timeout: 90000 }, async t => {
+test('native assignment setup, delayed visits and added resident share one persistent room; real group completion drives cooldown', { skip, timeout: 120000 }, async t => {
+  const setupMarker = 'Set up your Menagerie room';
+  const visitMarker = 'visit with your Menagerie companion';
+  const roomName = 'Menagerie - Visit parent';
   const h = await createAcceptanceHost({ evidenceParent: '/tmp/menagerie-visits-reliability',
-    modelResponder: ({ task, results }) => task.includes('visit with your Menagerie companion') && !results.length
-      ? { role: 'assistant', content: null, tool_calls: [nativeCall('visit', 'agent_send_message', {
-        recipientAgentId: 'visit-resident', content: 'Hello, little friend. What are you up to?',
-        messageMode: 'request_reply_complete', reason: 'Spend a little time together',
-      })] }
-      : { role: 'assistant', content: 'A friendly local fixture reply.' },
+    modelResponder: async ({ task, results, host }) => {
+      const call = (id, name, args) => ({ role: 'assistant', content: null, tool_calls: [nativeCall(id, name, args)] });
+      const setup = task.includes(setupMarker), visit = task.includes(visitMarker);
+      if (setup || visit) {
+        const receipts = results.map(r => JSON.parse(r.content));
+        for (const receipt of receipts) assert.equal(receipt.ok, true, JSON.stringify(receipt));
+        if (!results.length) return call('discover-room', 'group_chats_list', {});
+        if (results.length === 1) {
+          const existing = receipts[0].channels.find(c => c.name === roomName);
+          const assigned = (await host.api('/residents')).body.residents.filter(r => r.ownerAgentId === 'visit-parent').map(r => r.agentId);
+          if (!existing) {
+            assert.ok(setup, 'Assignment setup must create the room before a visit');
+            return call('create-room', 'group_chats_create', { name: roomName, participantAgentIds: assigned });
+          }
+          const missing = assigned.filter(id => !existing.participantAgentIds.includes(id));
+          if (setup && missing.length) return call('add-resident', 'group_chats_add_participants', { channelId: existing.id, participantAgentIds: missing });
+          if (visit) return call('visit-in-room', 'group_chats_send', { channelId: existing.id, recipientAgentIds: ['visit-resident'], content: 'ROOM_VISIT_CONTACT: Hello, little friend. What are you up to?' });
+        }
+        return { role: 'assistant', content: setup ? 'Room setup complete; no visit started.' : 'The room message was admitted; no resident response is invented.' };
+      }
+      if (task.includes('INSPECT_MENAGERIE_ROOM')) {
+        if (!results.length) return call('inspect-rooms', 'group_chats_list', {});
+        if (results.length === 1) {
+          const rooms = JSON.parse(results[0].content);
+          assert.equal(rooms.ok, true); assert.equal(rooms.channels.length, 1);
+          return call('inspect-history', 'group_chats_read', { channelId: rooms.channels[0].id });
+        }
+        return { role: 'assistant', content: 'Room history inspected.' };
+      }
+      assert.ok(task.includes('ROOM_VISIT_CONTACT'), `Unexpected model task: ${task}`);
+      return { role: 'assistant', content: 'ROOM_RESIDENT_REPLY: I am exploring the workbench.' };
+    },
   });
   t.after(() => h.close());
   const owner = await h.stores.agents.create({ id: 'visit-parent', name: 'Visit parent' });
   await h.stores.models.saveModelSelection({ agentId: owner.id, connectionId: h.connection.id, model: 'menagerie-mock' });
-  assert.equal((await h.api('/residents', { method: 'POST', body: { id: 'visit-resident', name: 'Visit resident',
-    soul: 'An independent curious creature.', orientation: 'Be yourself.', ownerAgentId: owner.id,
-    modelConnectionId: h.connection.id, model: 'menagerie-mock' } })).status, 200);
-  // Five native residents exceed the old per-resident RPC fan-out budget.
-  // Keep only the target resident assigned to this owner so selection is deterministic.
-  for (let i = 1; i <= 4; i++) {
-    const added = await h.api('/residents', { method: 'POST', body: { id: `visit-bystander-${i}`, name: `Bystander ${i}`,
-      soul: 'A fixture resident.', orientation: 'Be yourself.', modelConnectionId: h.connection.id, model: 'menagerie-mock' } });
-    assert.equal(added.status, 200, JSON.stringify(added.body));
-  }
-  const roster = await h.api('/residents');
-  assert.equal(roster.status, 200);
-  assert.equal(roster.body.residents.length, 5);
-  const config = { enabled: true, minRunMinutes: 10, chancePercent: 100, cooldownMinutes: 240 };
+  const addResident = async (id, assigned = false) => {
+    const result = await h.api('/residents', { method: 'POST', body: { id, name: id, soul: 'An independent curious creature.', orientation: 'Be yourself.',
+      ...(assigned ? { ownerAgentId: owner.id } : {}), modelConnectionId: h.connection.id, model: 'menagerie-mock' } });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+  };
+  await addResident('visit-resident', true);
+  // Preserve coverage beyond the former per-resident RPC fan-out budget.
+  for (let i = 1; i <= 4; i++) await addResident(`visit-bystander-${i}`);
+  // Query by immutable receipt ID, never an arbitrary first external turn: setup
+  // and visits are now distinct concurrent native turns owned by the same mod.
+  const turnSucceeded = async id => (await h.pool.query('SELECT status FROM mod_external_turns WHERE id=$1', [id])).rows[0]?.status === 'succeeded';
+  const waitSetupSQL = async () => {
+    const receipt = (await h.mod.store.get(ROOM_PROMPTS_SETTING_KEY)).owners.find(r => r.agentId === owner.id);
+    assert.ok(receipt.turnId);
+    await until(() => turnSucceeded(receipt.turnId), 'exact setup turn succeeds');
+  };
+  await waitSetupSQL();
+  assert.equal((await h.stores.agentRuns.list()).events.filter(e => e.source === 'group-chat').length, 0, 'Setup must not wake residents');
+  assert.equal((await h.api('/visit-log')).body.entries.length, 0, 'Setup is not a completed visit');
+  const listRoom = async () => {
+    const request = h.requests.filter(r => currentTask(r.body).includes(setupMarker)).flatMap(r => r.body.messages.filter(m => m.role === 'tool')).map(r => JSON.parse(r.content));
+    return request.filter(r => r.channel).at(-1).channel;
+  };
+  const initialRoom = await listRoom();
+  assert.equal(initialRoom.name, roomName);
+  assert.deepEqual(initialRoom.participantAgentIds.slice().sort(), [owner.id, 'visit-resident'].sort());
+  const config = { enabled: true, minRunMinutes: 10, chancePercent: 100, cooldownMinutes: 0 };
   assert.equal((await h.api('/social-visits/settings', { method: 'PUT', body: config })).status, 200);
   assert.equal((await h.api('/social-visits/decisions', { denyAuth: true })).status, 401);
+  const recordWork = async (runId, completedAt) => (await h.stores.agentRuns.record({ agentId: owner.id, sessionId: 'operator', runId,
+    source: 'operator-chat', origin: 'operator', startedAt: new Date(Date.parse(completedAt) - 120 * 60_000).toISOString(),
+    completedAt, durationMs: 120 * 60_000, outcome: 'completed' })).event;
+  const settleVisit = async (event, contactCount) => {
+    const selected = await until(async () => {
+      const decision = (await h.api('/social-visits/decisions')).body.decisions.find(d => d.eventCursor === event.cursor);
+      return decision?.turnId ? decision : null;
+    }, 'specific completion has a visit turn');
+    assert.equal(selected.reason, 'selected'); assert.equal(selected.residentId, 'visit-resident');
+    await until(() => turnSucceeded(selected.turnId), 'exact selected visit turn succeeds');
+    const contact = await until(async () => {
+      const contacts = (await h.stores.agentRuns.list()).events.filter(e => e.source === 'group-chat' && e.agentId === 'visit-resident' && e.peerAgentId === owner.id && e.outcome === 'completed');
+      return contacts.length === contactCount ? contacts.at(-1) : null;
+    }, 'actual native resident group completion');
+    await h.reload();
+    const settled = (await h.api('/social-visits/decisions')).body;
+    assert.equal(settled.decisions.find(d => d.eventCursor === event.cursor).lastReason, 'turn_succeeded');
+    assert.equal(settled.pending.length, 0);
+    assert.ok(BigInt(settled.cursor) >= BigInt(event.cursor));
+    const cooldown = (await h.mod.store.get(VISITS_SETTING_KEY)).cooldown;
+    assert.ok(cooldown[JSON.stringify([owner.id, 'visit-resident'].sort())] >= Date.parse(contact.completedAt));
+    return { selected, contact, settled };
+  };
   await h.unload();
-  // Feed time, not test sleep: recreate the observed 55-minute catch-up delay.
-  const completed = new Date(Date.now() - 55 * 60_000).toISOString();
-  const completion = await h.stores.agentRuns.record({ agentId: owner.id, sessionId: 'operator', runId: 'delayed-long-work',
-    source: 'operator-chat', origin: 'operator', startedAt: new Date(Date.parse(completed) - 120 * 60_000).toISOString(),
-    completedAt: completed, durationMs: 120 * 60_000, outcome: 'completed' });
+  const delayed = await recordWork('delayed-long-work', new Date(Date.now() - 55 * 60_000).toISOString());
   await h.reload();
-  await until(async () => (await h.stores.agentRuns.list()).events.some(e => e.source === 'a2a' && e.agentId === 'visit-resident'), 'actual native A2A recipient event');
-  await until(async () => (await h.pool.query("SELECT status FROM mod_external_turns WHERE owner_mod_id='burrow-menagerie'")).rows[0]?.status === 'succeeded', 'visit turn complete');
-  const first = await h.api('/social-visits/decisions');
-  assert.equal(first.status, 200);
-  assert.ok(BigInt(first.body.cursor) >= BigInt(completion.event.cursor));
-  const selected = first.body.decisions.find(d => d.eventCursor === completion.event.cursor);
-  assert.equal(selected.runId, 'delayed-long-work'); assert.equal(selected.reason, 'selected');
-  assert.equal(selected.residentId, 'visit-resident'); assert.equal(selected.configuration.chancePercent, 100);
-  assert.equal(selected.status, 'queued');
+  const first = await settleVisit(delayed, 1);
+  const secondEvent = await recordWork('subsequent-long-work', new Date().toISOString());
+  await h.reload(); // Direct retained-feed fixture writes do not emit a runtime completion notification.
+  const second = await settleVisit(secondEvent, 2);
+  assert.notEqual(first.selected.turnId, second.selected.turnId);
+  const sends = h.requests.flatMap(r => r.body.messages.filter(m => m.role === 'assistant').flatMap(m => m.tool_calls || [])).filter(c => c.function.name === 'group_chats_send').map(c => JSON.parse(c.function.arguments));
+  assert.ok(sends.length >= 2);
+  assert.ok(sends.every(s => s.channelId === initialRoom.id));
+  assert.equal((await h.stores.agentRuns.list()).events.filter(e => e.source === 'group-chat' && e.agentId === 'visit-resident' && e.outcome === 'completed').length, 2);
+  assert.equal((await h.pool.query('SELECT count(*)::int AS n FROM agent_message_deliveries WHERE request->>\'recipient\'=\'visit-resident\'')).rows[0].n, 0, 'No private A2A delivery');
+  assert.ok(!h.requests.some(r => JSON.stringify(r.body.messages).includes('"name":"agent_send_message"')));
+  assert.equal((await h.api('/social-visits/settings', { method: 'PUT', body: { ...config, cooldownMinutes: 240 } })).status, 200);
+  const recent = await recordWork('recent-contact-work', new Date().toISOString());
   await h.reload();
-  const settled = await h.api('/social-visits/decisions');
-  assert.equal(settled.body.decisions.find(d => d.eventCursor === completion.event.cursor).lastReason, 'turn_succeeded');
-  assert.equal(settled.body.pending.length, 0);
-  assert.equal(Object.keys((await h.mod.store.get(VISITS_SETTING_KEY)).cooldown).length, 1);
-  assert.equal((await h.pool.query("SELECT count(*)::int AS n FROM mod_external_turns WHERE owner_mod_id='burrow-menagerie'")).rows[0].n, 1);
-  assert.equal(h.requests.filter(r => r.body.messages.some(m => m.content?.includes?.('visit with your Menagerie companion')) && !r.body.messages.some(m => m.role === 'tool')).length, 1);
-  await h.checkpoint('delayed-completion-native-visit', { first: first.body, settled: settled.body });
-  t.diagnostic(`Real child, run-owned PostgreSQL, Core completion and native A2A with loopback model only; ${h.evidenceDir}`);
+  const blocked = await until(async () => (await h.api('/social-visits/decisions')).body.decisions.find(d => d.eventCursor === recent.cursor), 'cooldown decision');
+  assert.equal(blocked.reason, 'recent_interaction');
+  await addResident('visit-sibling', true);
+  await waitSetupSQL();
+  const enlarged = await listRoom();
+  assert.equal(enlarged.id, initialRoom.id);
+  assert.deepEqual(enlarged.participantAgentIds.slice().sort(), [owner.id, 'visit-resident', 'visit-sibling'].sort());
+  const setupsBefore = h.requests.filter(r => currentTask(r.body).includes(setupMarker)).length;
+  await h.reload();
+  assert.equal(h.requests.filter(r => currentTask(r.body).includes(setupMarker)).length, setupsBefore, 'Restart must not replay accepted setup');
+  assert.equal((await h.stores.agentRuns.list()).events.filter(e => e.source === 'group-chat').length, 2, 'Adding membership must not start contact');
+  const inspection = await h.run(owner.id, 'INSPECT_MENAGERIE_ROOM');
+  assert.equal(inspection.ok, true, JSON.stringify(inspection));
+  const history = h.receipt('INSPECT_MENAGERIE_ROOM', 'inspect-history');
+  assert.equal(history.ok, true, JSON.stringify(history));
+  assert.equal(history.channel.id, initialRoom.id);
+  assert.equal(history.turns.filter(turn => turn.content.includes('ROOM_VISIT_CONTACT')).length, 2);
+  assert.equal(history.turns.filter(turn => turn.content.includes('ROOM_RESIDENT_REPLY')).length, 2);
+  assert.equal((await h.api('/visit-log')).body.entries.length, 0, 'Group transport must not fabricate a journal recap');
+  assert.deepEqual(h.modelErrors, []);
+  await h.checkpoint('native-assignment-room-visits', { initialRoom, enlarged, first, second, blocked });
+  t.diagnostic(`Exact child + owned PostgreSQL + real group tools; mock provider only; ${h.evidenceDir}`);
 });

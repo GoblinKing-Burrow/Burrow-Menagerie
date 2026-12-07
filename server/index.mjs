@@ -1,3 +1,4 @@
+import { createRoomPrompts } from './rooms.mjs';
 import { createResidentContinuity } from './continuity.mjs';
 import { createSocialVisits, visitConfiguration } from './visits.mjs';
 import { MENAGERIE_ROLEPLAY_GUIDANCE, MENAGERIE_VISIT_GUIDANCE } from './roleplay.mjs';
@@ -270,6 +271,11 @@ export async function activate(context) {
   async function validateSelection(connectionId, model) {
     if (!(await context.models.list()).some(item => item.connectionId === connectionId && item.model === model)) fail('model_not_found', 404);
   }
+  const roomPrompts = createRoomPrompts(context, { residents: () => world.listResidents(), ownerAgents });
+  const syncRoomPrompts = async () => {
+    try { await roomPrompts(); }
+    catch { context.logger?.error?.('menagerie_room_prompt_failed', { code: 'setup_unavailable' }); }
+  };
   const dreams = createLightDreams(context, { fail, validateConfiguration: async (supplied, previous) => {
     object(supplied, ['enabled', 'cron', 'prompt', 'modelConnectionId', 'model'], ['enabled', 'cron', 'prompt', 'modelConnectionId', 'model']);
     if (typeof supplied.enabled !== 'boolean') fail('invalid_dream_enabled');
@@ -314,6 +320,7 @@ export async function activate(context) {
     if (intent.phase === 'complete') {
       const current = await requireResident(input.id);
       await continuity.refresh();
+      await syncRoomPrompts();
       return { ok: true, resident: { ...residentProfile(current.resident), ...publicNative(current.agent) }, replayed: true };
     }
     agent = await maybeNative(input.id);
@@ -345,6 +352,7 @@ export async function activate(context) {
     intent.phase = 'complete'; await saveAdapter(state);
     const current = await requireResident(input.id);
     await continuity.refresh();
+    await syncRoomPrompts();
     return { ok: true, resident: { ...residentProfile(current.resident), ...publicNative(current.agent) }, replayed: false };
     });
   }
@@ -360,6 +368,7 @@ export async function activate(context) {
     if (Object.keys(values).length) await world.updateResident({ agentId, ...values, operationKey: `update:${randomUUID()}` });
     const currentValue = await requireResident(agentId);
     await continuity.refresh();
+    await syncRoomPrompts();
     return { ok: true, resident: { ...residentProfile(currentValue.resident), ...publicNative(currentValue.agent) } };
   }
   registerMenagerieTools(context, { world, isResident: async agentId => Boolean(await maybeNative(agentId)),
@@ -417,6 +426,7 @@ export async function activate(context) {
     ownerAgents,
   });
   await visits.start();
+  await syncRoomPrompts();
   async function removeResident(value) {
     if (typeof owned.remove !== 'function') fail('upgrade_core_for_owned_agent_removal', 503);
     const phase = await world.deletionPhase(value);

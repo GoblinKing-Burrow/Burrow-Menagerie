@@ -1,3 +1,4 @@
+import { MENAGERIE_ROOM_GUIDANCE } from './rooms.mjs';
 export const VISITS_SETTING_KEY = 'social-visits/v1';
 export const DEFAULT_VISIT_CONFIGURATION = Object.freeze({ enabled: false, minRunMinutes: 20, chancePercent: 25, cooldownMinutes: 240 });
 const MAX_DECISIONS = 200;
@@ -35,7 +36,7 @@ function validate(state) {
     return state;
   } catch { throw Object.assign(new Error('invalid_social_visits_state'), { code: 'invalid_social_visits_state', statusCode: 409 }); }
 }
-const prompt = resident => `A visit with your Menagerie companion ${resident}. Load the managed skill "burrow-menagerie" if available. Speak to them through the normal agent-to-agent send route, not an operator reply or a simulated conversation. Activities are optional; you and the resident shape the encounter together. Stay naturally in character and keep routine bookkeeping out of the conversation; this does not mean skipping the journal or world-state writes. Follow their actual reactions to a natural pause; there is no mandatory exchange count. If they are unavailable or uninterested, leave them alone. Do not invent their words or responses. No required gift or snack; record any established lasting gift in the same turn using the appropriate world-state tools. Before visiting, use menagerie_visit_log list for this companion to consult your recent visits. After actual contact, use menagerie_visit_log record once with a factual recap and any genuinely unfinished thread, using a stable operationKey. Keep routine visits out of the resident's shared interaction records and Brains. If contact did not happen, do not record a completed visit. If the journal tool is unavailable, converse without inventing a saved record. End this visit without reopening it or spawning another task.`;
+const prompt = resident => `A visit with your Menagerie companion ${resident}. Load the managed skill "burrow-menagerie" if available. ${MENAGERIE_ROOM_GUIDANCE} Activities are optional; you and the resident shape the encounter together. Stay naturally in character and keep routine bookkeeping out of the conversation; this does not mean skipping the journal or world-state writes. Follow their actual reactions to a natural pause; there is no mandatory exchange count. If they are unavailable or uninterested, leave them alone. Do not invent their words or responses. No required gift or snack; record any established lasting gift in the same turn using the appropriate world-state tools. Before visiting, use menagerie_visit_log list for this companion to consult your recent visits. After actual contact, use menagerie_visit_log record once with a factual recap and any genuinely unfinished thread, using a stable operationKey. Keep routine visits out of the resident's shared interaction records and Brains. If contact did not happen, do not record a completed visit. If the journal tool is unavailable, converse without inventing a saved record. End this visit without reopening it or spawning another task.`;
 
 // All reads/decisions/dispatches use a single mod-local queue; settings.set is
 // atomic per key. Core's idempotency key is the durable dispatch receipt on lost ack.
@@ -147,7 +148,7 @@ export function createSocialVisits(context, { residents, ownerAgents, now = () =
     }
   }
   async function decide(state, event) {
-    if (event?.source === 'a2a' && event.peerAgentId && event.outcome === 'completed') {
+    if (['a2a', 'group-chat'].includes(event?.source) && event.peerAgentId && event.outcome === 'completed') {
       const all = await residents();
       const pair = all.find(r => r.agentId === event.agentId && r.ownerAgentId === event.peerAgentId) ||
         all.find(r => r.agentId === event.peerAgentId && r.ownerAgentId === event.agentId);

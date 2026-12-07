@@ -76,13 +76,14 @@ function fixture(saved = {}) {
     id: MOD_ID, settings, agents: { owned, onDeleted(handler) { deletionHandler = handler; }, async list() { return [{ id: 'guardian', name: 'Guardian', enabled: true }, { id: 'other-owner', name: 'Other owner', enabled: true }, { id: 'disabled-owner', name: 'Disabled', enabled: false }, ...[...identities.values()].map(clone)]; }, context: { register(value) { provider = value; }, registerShared(value, options) { sharedProvider = value; calls.sharedRegistration = clone(options ?? null); } }, turns: {
       async submit(input) {
         calls.submitted.push(clone(input));
-        const previous = replay.get(input.idempotencyKey);
+        const replayKey = JSON.stringify([input.agentId, input.idempotencyKey]);
+        const previous = replay.get(replayKey);
         if (previous) {
           if (JSON.stringify(previous.input) !== JSON.stringify(input)) throw new Error('mod_external_turn_idempotency_conflict');
           return { turn: clone(previous.turn), replayed: true };
         }
         const turn = { id: `turn-${turns.size}`, agentId: input.agentId, sessionId: input.sessionId, status: 'queued', result: null };
-        turns.set(turn.id, turn); replay.set(input.idempotencyKey, { input, turn });
+        turns.set(turn.id, turn); replay.set(replayKey, { input, turn });
         return { turn: clone(turn), replayed: false };
       },
       async read(id) { counters.readTurns++; if (!turns.has(id)) throw new Error('mod_external_turn_not_found'); return clone(turns.get(id)); },
@@ -561,7 +562,7 @@ test('manifest uses ordinary mod mounts and declares the actual deletion-lifecyc
   const manifest = JSON.parse(await readFile(new URL('../burrow.mod.json', import.meta.url)));
   assert.equal(manifest.id, MOD_ID); assert.equal(manifest.server, 'server/index.mjs');
   assert.deepEqual(manifest.ui, { control: 'ui/control.js', settings: 'ui/settings.js', archive: 'ui/archive.js' });
-  assert.equal(manifest.system, undefined); assert.equal(manifest.minCoreVersion, '2026.11.26.2'); assert.equal(manifest.contributions.apiTargets, undefined);
+  assert.equal(manifest.system, undefined); assert.equal(manifest.minCoreVersion, '2026.12.07'); assert.equal(manifest.contributions.apiTargets, undefined);
   assert.deepEqual(manifest.contributions.settings.map(section => section.id), ['details', 'profile-documents', 'dreams', 'autonomous-visits']);
 });
 
@@ -1332,4 +1333,27 @@ test('continuity recall respects cancellation and does not hide service errors',
   await assert.rejects(f.sharedProvider(request), /mod_continuity_unavailable/);
   const abort = new AbortController(); abort.abort();
   await assert.rejects(f.sharedProvider(request, { signal: abort.signal }), { name: 'AbortError' });
+});
+
+test('assignment creation, assignment updates and activation prompt the owner through existing turns only', async () => {
+  const f = await ready({ ...residentBody(), ownerAgentId: 'guardian' });
+  assert.equal(f.calls.submitted.length, 1);
+  assert.equal(f.calls.submitted[0].agentId, 'guardian');
+  assert.match(f.calls.submitted[0].message, /Menagerie - <Agent>/);
+  assert.match(f.calls.submitted[0].message, /test-resident/);
+  await f.boot(); assert.equal(f.calls.submitted.length, 1, 'queued setup does not repeat on startup');
+  const changed = await f.request('PUT', '/residents/test-resident', { body: { ownerAgentId: 'other-owner' } });
+  assert.equal(changed.status, 200);
+  assert.equal(f.calls.submitted.at(-1).agentId, 'other-owner');
+  await f.boot(); assert.equal(f.calls.submitted.length, 2);
+});
+
+test('previously saved assignments get setup on upgrade without an assignment write', async () => {
+  const f = await ready({ ...residentBody(), ownerAgentId: 'guardian' });
+  f.settingsData.delete('room-prompts/v1'); // pre-upgrade installation
+  const before = structuredClone(f.settingsData.get(WORLD_SETTING_KEY));
+  await f.boot();
+  assert.equal(f.calls.submitted.length, 2);
+  assert.equal(f.calls.submitted.at(-1).agentId, 'guardian');
+  assert.deepEqual(f.settingsData.get(WORLD_SETTING_KEY), before, 'setup does not reassign residents or change journal');
 });

@@ -33,7 +33,7 @@ test('settings exact shape and safe whole numeric range', () => {
 test('first activation seeds retained feed; eligible completion visits once in isolated session, success alone never cools', async () => {
   const f = fixture(); f.feed.push(event(1)); const visits = f.create(); await visits.start(); assert.equal(f.requests.length, 0);
   await visits.save(enabled); f.feed.push(event(2)); await f.wake(); assert.equal(f.requests.length, 1);
-  assert.equal(f.requests[0].agentId, 'parent'); assert.match(f.requests[0].sessionId, /^mod:parent:menagerie-visit-session:v1:/); assert.match(f.requests[0].message, /agent-to-agent/);
+  assert.equal(f.requests[0].agentId, 'parent'); assert.match(f.requests[0].sessionId, /^mod:parent:menagerie-visit-session:v1:/); assert.match(f.requests[0].message, /persistent group room/); assert.match(f.requests[0].message, /group_chats_add_participants/);
   await f.wake(); assert.equal(f.requests.length, 1); assert.equal(f.data.get(VISITS_SETTING_KEY).cursor, '2');
   f.turns.get(f.requests[0].idempotencyKey).status = 'succeeded'; f.feed.push(event(3)); await f.wake(); assert.equal(f.requests.length, 2);
   assert.deepEqual(f.data.get(VISITS_SETTING_KEY).cooldown, {});
@@ -350,4 +350,25 @@ test('emitted invitation preserves journal and lasting-gift duties while activit
   assert.match(message, /Stay naturally in character and keep routine bookkeeping out of the conversation/);
   assert.match(message, /does not mean skipping the journal or world-state writes/);
   assert.doesNotMatch(message, /short, unhurried|Bring a concrete activity|No required gift, snack, or inventory change/i);
+});
+
+test('completed group-chat sender/resident pairs cool in either direction without recursively triggering visits', async () => {
+  for (const reverse of [false, true]) {
+    const f = fixture(), visits = f.create(); await visits.start(); await visits.save({ ...enabled, cooldownMinutes: 0 });
+    f.feed.push(event(1, { agentId: reverse ? 'resident' : 'parent', peerAgentId: reverse ? 'parent' : 'resident', source: 'group-chat', origin: 'agent' }));
+    await f.wake();
+    assert.deepEqual(Object.values(f.data.get(VISITS_SETTING_KEY).cooldown), [time]);
+    assert.equal(f.requests.length, 0, 'group completions never qualify as work');
+    assert.equal((await visits.diagnostics()).decisions.at(-1).reason, 'ineligible_origin');
+  }
+});
+
+test('group-chat missing sender, unrelated sender, and failed contacts do not cool or trigger', async () => {
+  const f = fixture(), visits = f.create(); await visits.start(); await visits.save(enabled);
+  f.feed.push(event(1, { source: 'group-chat', origin: 'agent' }),
+    event(2, { source: 'group-chat', origin: 'operator', peerAgentId: 'stranger' }),
+    event(3, { source: 'group-chat', origin: 'agent', peerAgentId: 'resident', outcome: 'failed' }));
+  await f.wake();
+  assert.deepEqual(f.data.get(VISITS_SETTING_KEY).cooldown, {});
+  assert.equal(f.requests.length, 0);
 });
