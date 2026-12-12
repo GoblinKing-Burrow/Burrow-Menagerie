@@ -16,6 +16,11 @@ function text(value, name, max = 4000, empty = false) {
   if (typeof value !== 'string' || value.length > max || (!empty && !value.trim())) fail(`invalid_${name}`);
   return value;
 }
+// Notebook bodies alone use Unicode code points; preserve the supplied text exactly.
+function notebookText(value) {
+  if (typeof value !== 'string' || [...value].length > 8000 || !value.trim()) fail('invalid_text');
+  return value;
+}
 function ownerId(value) {
   if (value === null) return null;
   if (typeof value !== 'string' || !/^[A-Za-z0-9._-]{1,96}$/.test(value) || ['.', '..'].includes(value)) fail('invalid_owner_agent_id');
@@ -154,7 +159,8 @@ function validateWorld(state) {
     }
     for (const key of ['notebook', 'dreams']) for (const entry of state[key]) {
       if (!state.residents.some(resident => resident.agentId === entry.agentId)) fail('invalid_state');
-      text(entry.text, 'text', key === 'dreams' ? 20000 : 8000); party(entry.writtenBy); sourceValue(entry.source);
+      if (key === 'notebook') notebookText(entry.text); else text(entry.text, 'text', 20000);
+      party(entry.writtenBy); sourceValue(entry.source);
       if (entry.writtenBy.kind === 'agent' && entry.writtenBy.agentId !== entry.agentId) fail('invalid_state');
       if (entry.title !== undefined) text(entry.title, 'title', 200, true);
       if (key === 'notebook' && !Array.isArray(entry.revisions)) fail('invalid_state');
@@ -217,7 +223,7 @@ const common = ['operationKey', 'actor', 'source'];
 const noteFields = ['title', 'tags', 'aboutAgentIds'];
 function notebookFields(input, requireText = false) {
   const result = {};
-  if (input.text !== undefined || requireText) result.text = text(input.text, 'text', 8000);
+  if (input.text !== undefined || requireText) result.text = notebookText(input.text);
   if (input.title !== undefined) result.title = text(input.title, 'title', 200, true);
   if (input.tags !== undefined) result.tags = strings(input.tags, 'tags', 20, 64);
   if (input.aboutAgentIds !== undefined) result.aboutAgentIds = strings(input.aboutAgentIds, 'about_agent_ids');
@@ -456,6 +462,17 @@ export function createWorldStore({ settings, clock = () => new Date().toISOStrin
   const store = {
     load: () => readWith(value => value),
     read: () => readWith(value => value),
+    archiveParticipants: () => readWith(draft => {
+      const participants = new Map(draft.residents.map(resident => [resident.agentId, { agentId: resident.agentId, name: resident.name }]));
+      const include = agentId => {
+        if (!participants.has(agentId)) participants.set(agentId, { agentId });
+      };
+      const includeParty = party => { if (party?.kind === 'agent') include(party.agentId); };
+      for (const entry of draft.registry) { includeParty(entry.from); includeParty(entry.to); }
+      for (const entry of draft.interactions) for (const party of entry.participants) includeParty(party);
+      for (const entry of draft.dreams) include(entry.agentId);
+      return { participants: [...participants.values()].sort((a, b) => a.agentId < b.agentId ? -1 : a.agentId > b.agentId ? 1 : 0), complete: true };
+    }),
     getResident: agentId => readWith(draft => { text(agentId, 'agent_id', 256); return !deletion(draft, agentId) && draft.residents.find(entry => entry.agentId === agentId) || null; }),
     listResidents: () => readWith(draft => draft.residents.filter(row => !deletion(draft, row.agentId))),
     deletionPhase: agentId => readWith(draft => deletion(draft, agentId)?.phase ?? null),

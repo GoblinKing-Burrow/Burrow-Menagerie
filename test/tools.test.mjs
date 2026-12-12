@@ -364,3 +364,68 @@ test('emitted tool descriptions retain visit journals and immersive gift recordi
   assert.match(tools.get('menagerie_exchange').description, /receive_operator in the same turn/);
   assert.match(tools.get('menagerie_exchange').description, /Keep routine bookkeeping out of the response, not out of execution/);
 });
+
+test('notebook registered handlers preserve code-point boundaries through durable restart and replay', async t => {
+  const { mkdtemp, readFile, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'men-notebook-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'world.json');
+  let writes = 0;
+  const settings = {
+    async get(_key, fallback) { try { return JSON.parse(await readFile(file, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return fallback; throw error; } },
+    async set(_key, value) { await writeFile(file, JSON.stringify(value)); writes++; },
+  };
+  const boot = async () => {
+    const world = createWorldStore({ settings }); await world.load();
+    const tools = new Map();
+    registerMenagerieTools({ tools: { register(tool) { tools.set(tool.name, tool); } } }, { world });
+    return { world, invoke: (input, identity = caller()) => tools.get('menagerie_notebook').handler(input, identity), tools };
+  };
+  let h = await boot();
+  await h.world.addResident({ agentId: 'gerald', name: 'Gerald', soul: '', orientation: '', operationKey: 'resident' });
+  for (const glyph of ['😀', 'a']) for (const length of [4001, 7999, 8000]) {
+    const text = glyph.repeat(length);
+    const input = { operation: 'write', operationKey: `${glyph}-${length}`, text };
+    const result = await h.invoke(input);
+    assert.equal(result.entry.text, text);
+    const update = { operation: 'update', operationKey: `update-${input.operationKey}`, entryId: result.entry.id, text: text.slice(0, -glyph.length) + (glyph === 'a' ? 'b' : '🦉') };
+    const updated = await h.invoke(update);
+    h = await boot();
+    assert.equal((await h.invoke({ operation: 'read' })).entries.find(e => e.id === result.entry.id).text, update.text);
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).notebook.find(e => e.id === result.entry.id).text, update.text);
+    const before = writes;
+    assert.deepEqual(await h.invoke(input), { ...result, replayed: true });
+    assert.deepEqual(await h.invoke(update), { ...updated, replayed: true });
+    assert.equal(writes, before);
+    const unchanged = await readFile(file, 'utf8');
+    for (const invalid of [glyph.repeat(8001), '', ' \n ']) {
+      for (const operation of ['write', 'update']) {
+        const bad = { operation, operationKey: `bad-${operation}`, text: invalid, ...(operation === 'update' ? { entryId: result.entry.id } : {}) };
+        await assert.rejects(h.invoke(bad), WorldError);
+        await assert.rejects(operation === 'write'
+          ? h.world.writeNotebook({ ...bad, agentId: 'gerald', actor: agent('gerald') })
+          : h.world.updateNotebook({ ...bad, agentId: 'gerald', actor: agent('gerald') }), WorldError);
+      }
+    }
+    await assert.rejects(h.invoke({ ...update, text: 'changed' }), WorldError);
+    await assert.rejects(h.invoke(update, null), code('trusted_agent_caller_required'));
+    await assert.rejects(h.invoke(update, caller('outsider')), code('resident_required'));
+    await assert.rejects(h.invoke({ ...input, operationKey: 'title', title: '😀'.repeat(101) }), code('invalid_tool_input'));
+    assert.equal(writes, before);
+    assert.equal(await readFile(file, 'utf8'), unchanged);
+  }
+  const before = writes;
+  await assert.rejects(h.tools.get('menagerie_dream').handler({ operation: 'write', operationKey: 'dream', text: '😀'.repeat(10001) }, caller()), code('invalid_tool_input'));
+  assert.equal(writes, before);
+  const exact = ' \n😀e\u0301\r\n🦉 ' ;
+  const literal = await h.invoke({ operation: 'write', operationKey: 'literal', text: exact });
+  h = await boot();
+  assert.equal((await h.invoke({ operation: 'read' })).entries.find(e => e.id === literal.entry.id).text, exact);
+  // Durable validation also rejects oversized stored bodies rather than truncating.
+  const state = JSON.parse(await readFile(file, 'utf8'));
+  state.notebook[0].text = '😀'.repeat(8001);
+  await writeFile(file, JSON.stringify(state));
+  await assert.rejects(boot(), /invalid_world_state/);
+});

@@ -372,3 +372,58 @@ test('group-chat missing sender, unrelated sender, and failed contacts do not co
   assert.deepEqual(f.data.get(VISITS_SETTING_KEY).cooldown, {});
   assert.equal(f.requests.length, 0);
 });
+
+test('setup failures defer without charging and recover on fresh service', async () => {
+  for (const failure of ['throw', 'malformed', 'activity']) {
+    const f = fixture(), v = f.create(); await v.start(); await v.save(enabled);
+    const create = f.context.agents.sessions.create, activity = f.context.agents.runs.activity;
+    f.context.agents.sessions.create = async input => {
+      if (failure === 'throw') throw Error('offline');
+      if (failure === 'malformed') return { agentId: 'other', sessionId: 'bad' };
+      const result = await create(input); f.context.agents.runs.activity = async () => ({}); return result;
+    };
+    f.feed.push(event(1));
+    for (let i = 0; i < 4; i++) { f.context.agents.runs.activity = activity; await v.wake(); }
+    const p = (await v.diagnostics()).pending[0];
+    assert.equal(p.attempts, 0); assert.equal(p.lastReason, 'setup_deferred'); assert.equal(f.requests.length, 0);
+    v.stop(); f.context.agents.sessions.create = create; f.context.agents.runs.activity = activity;
+    const fresh = f.create(); await fresh.start();
+    assert.equal(f.requests.length, 1); assert.equal((await fresh.diagnostics()).pending[0].turnId, 'turn-0');
+  }
+});
+
+test('prior uncertainty survives failed setup and exact-key restart recovers acknowledgement', async () => {
+  const f = fixture(), v = f.create(); await v.start(); await v.save(enabled);
+  f.setUncertain(); f.feed.push(event(1)); await v.wake();
+  const original = f.context.agents.sessions.create;
+  f.context.agents.sessions.create = async () => { throw Error('offline'); };
+  await v.wake(); const p = (await v.diagnostics()).pending[0];
+  assert.equal(p.attempts, 1); assert.equal(p.status, 'uncertain'); assert.equal(f.requests.length, 1);
+  v.stop(); f.context.agents.sessions.create = original;
+  const fresh = f.create(); await fresh.start();
+  assert.equal(f.requests.length, 2); assert.deepEqual(f.requests[0], f.requests[1]); assert.equal(f.turns.size, 1);
+});
+
+test('three uncertain submissions remain charged and blocked after restart', async () => {
+  const f = fixture(), v = f.create(); await v.start(); await v.save(enabled); f.feed.push(event(1));
+  for (let i = 0; i < 3; i++) { f.setUncertain(); await v.wake(); }
+  assert.equal(f.requests.length, 3); v.stop(); const fresh = f.create(); await fresh.start();
+  assert.equal(f.requests.length, 3); assert.equal((await fresh.diagnostics()).pending[0].lastReason, 'uncertain_attempt_limit');
+});
+
+test('binding and attempt persistence failures never dispatch, ambiguous attempt commit stays charged', async () => {
+  for (const stage of ['binding', 'attempt', 'committed-attempt']) {
+    const f = fixture(), v = f.create(); await v.start(); await v.save(enabled);
+    const set = f.context.settings.set;
+    f.context.settings.set = async (key, state) => {
+      const p = state.pending[0];
+      if (p?.sessionIdempotencyKey && (stage === 'binding' || p.attempts === 1)) {
+        if (stage === 'committed-attempt') await set(key, state);
+        throw Error('write acknowledgement lost');
+      }
+      return set(key, state);
+    };
+    f.feed.push(event(1)); await v.wake(); assert.equal(f.requests.length, 0);
+    assert.equal((await v.diagnostics()).pending[0].attempts, stage === 'committed-attempt' ? 1 : 0);
+  }
+});

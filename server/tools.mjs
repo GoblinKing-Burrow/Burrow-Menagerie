@@ -103,23 +103,23 @@ const definitions = [
 
 // Core validates JSON schema at the IPC boundary. Validate the same closed schema
 // here as well, so test/direct callers cannot bypass scope by adding stray fields.
-function conforms(value, schema) {
-  if (schema.oneOf && schema.oneOf.filter(branch => conforms(value, branch)).length !== 1) return false;
-  if (schema.anyOf && !schema.anyOf.some(branch => conforms(value, branch))) return false;
+function conforms(value, schema, stringLength = value => value.length, path = []) {
+  if (schema.oneOf && schema.oneOf.filter(branch => conforms(value, branch, stringLength, path)).length !== 1) return false;
+  if (schema.anyOf && !schema.anyOf.some(branch => conforms(value, branch, stringLength, path))) return false;
   if (Object.hasOwn(schema, 'const') && value !== schema.const) return false;
   if (schema.enum && !schema.enum.includes(value)) return false;
   if (schema.type === 'object') {
     if (value === null || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return false;
     if (schema.additionalProperties === false && Object.keys(value).some(key => !Object.hasOwn(schema.properties, key))) return false;
-    if (Object.entries(schema.properties || {}).some(([key, child]) => Object.hasOwn(value, key) && !conforms(value[key], child))) return false;
+    if (Object.entries(schema.properties || {}).some(([key, child]) => Object.hasOwn(value, key) && !conforms(value[key], child, stringLength, [...path, key]))) return false;
   }
   if (schema.required && (value === null || typeof value !== 'object' || schema.required.some(key => !Object.hasOwn(value, key)))) return false;
   if (schema.dependencies && Object.entries(schema.dependencies).some(([key, required]) => Object.hasOwn(value, key) && required.some(other => !Object.hasOwn(value, other)))) return false;
   if (schema.type === 'array') {
-    if (!Array.isArray(value) || value.length < (schema.minItems || 0) || value.length > (schema.maxItems ?? Infinity) || value.some(entry => !conforms(entry, schema.items))) return false;
+    if (!Array.isArray(value) || value.length < (schema.minItems || 0) || value.length > (schema.maxItems ?? Infinity) || value.some(entry => !conforms(entry, schema.items, stringLength, [...path, "[]"]))) return false;
     if (schema.uniqueItems && new Set(value.map(entry => JSON.stringify(entry))).size !== value.length) return false;
   }
-  if (schema.type === 'string' && (typeof value !== 'string' || value.length < (schema.minLength || 0) || value.length > (schema.maxLength ?? Infinity) || (schema.pattern && !new RegExp(schema.pattern).test(value)))) return false;
+  if (schema.type === 'string' && (typeof value !== 'string' || stringLength(value, path) < (schema.minLength || 0) || stringLength(value, path) > (schema.maxLength ?? Infinity) || (schema.pattern && !new RegExp(schema.pattern).test(value)))) return false;
   if (schema.type === 'boolean' && typeof value !== 'boolean') return false;
   if (schema.type === 'integer' && (!Number.isSafeInteger(value) || value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity))) return false;
   return true;
@@ -147,7 +147,7 @@ export function registerMenagerieTools(context, { world, isResident, profile } =
       // Snapshot immediately: callers cannot mutate queued writes after validation.
       let input;
       try { input = structuredClone(supplied); } catch { throw new WorldError('invalid_tool_input'); }
-      if (!conforms(input, definition.inputSchema)) throw new WorldError('invalid_tool_input');
+      if (!conforms(input, definition.inputSchema, (value, path) => definition.name === 'menagerie_notebook' && path.length === 1 && path[0] === 'text' ? [...value].length : value.length)) throw new WorldError('invalid_tool_input');
       const { operation, ...args } = input;
       const meta = trusted(caller);
       const agentId = meta.actor.agentId;

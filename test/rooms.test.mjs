@@ -5,6 +5,7 @@ import { MENAGERIE_VISIT_GUIDANCE } from '../server/roleplay.mjs';
 
 function fixture() {
   const data = new Map(), requests = [], turns = new Map(), logs = [];
+  let directory = [{ id: 'parent', name: 'Parent', enabled: true }, { id: 'other', name: 'Other', enabled: true }];
   let assignments = [{ agentId: 'child', ownerAgentId: 'parent' }], uncertain = false, failSave = false;
   const context = {
     settings: { async get(k, fallback) { return structuredClone(data.get(k) ?? fallback); }, async set(k, v) {
@@ -25,8 +26,8 @@ function fixture() {
     } },
     logger: { error(...args) { logs.push(args); } },
   };
-  const create = () => createRoomPrompts(context, { residents: async () => structuredClone(assignments), ownerAgents: async () => [{ id: 'parent', name: 'Parent', enabled: true }, { id: 'other', name: 'Other', enabled: true }] });
-  return { context, data, requests, turns, logs, create, setAssignments(a) { assignments = a; }, loseAck() { uncertain = true; }, loseSaveAck() { failSave = true; } };
+  const create = () => createRoomPrompts(context, { residents: async () => structuredClone(assignments), ownerAgents: async () => structuredClone(directory) });
+  return { context, data, requests, turns, logs, create, setDirectory(value) { directory = value; }, setAssignments(a) { assignments = a; }, loseAck() { uncertain = true; }, loseSaveAck() { failSave = true; } };
 }
 
 test('existing assignment receives setup without reassignment; startup and queued/completed turns never repeat', async () => {
@@ -80,4 +81,50 @@ test('unassignment followed by reassignment issues a fresh setup, without room r
   assert.notEqual(f.requests[0].idempotencyKey, f.requests[1].idempotencyKey);
   assert.match(f.requests[1].message, /preserve existing members/);
   assert.match(f.requests[1].message, /do not copy or migrate private history/);
+});
+
+// Prompt-contract evidence only: these fixtures do not execute room tools or
+// establish actual authorized room reuse.
+function assertIdentityGuidance(message) {
+  assert.match(message, /Room titles are labels, not unique identity/);
+  assert.match(message, /canonical agent ID and current saved assignment roster/);
+  assert.match(message, /available room history and membership/);
+  assert.match(message, /membership alone is not proof of purpose/);
+  assert.match(message, /Never select a room solely by matching its title/);
+  assert.match(message, /stop and report the ambiguity rather than guessing or creating a duplicate/);
+  assert.match(message, /only when you have established that the assignment room is absent/);
+  assert.match(message, /preserve existing members/);
+}
+
+test('duplicate display names retain distinct canonical dispatch and identity-aware discovery guidance', async () => {
+  const f = fixture();
+  f.setDirectory(['parent', 'other'].map(id => ({ id, name: 'Same', enabled: true })));
+  f.setAssignments([{ agentId: 'child', ownerAgentId: 'parent' }, { agentId: 'sibling', ownerAgentId: 'other' }]);
+  await f.create()();
+  assert.equal(f.requests.length, 2);
+  for (const [index, id] of ['parent', 'other'].entries()) {
+    const request = f.requests[index];
+    assert.equal(request.agentId, id);
+    assert.equal(request.sessionId, `session:${id}`);
+    assert.ok(request.message.includes(`your agent ID is "${id}"`));
+    assert.ok(request.message.includes(`assigned resident agent IDs: ["${index ? 'sibling' : 'child'}"]`));
+    assertIdentityGuidance(request.message);
+  }
+});
+
+test('rename retains canonical dispatch and directs discovery to established prior-name rooms', async () => {
+  const f = fixture(); await f.create()();
+  const original = structuredClone(f.requests[0]);
+  f.setDirectory([{ id: 'parent', name: 'Renamed', enabled: true }]);
+  await f.create()();
+  assert.equal(f.requests.length, 2);
+  const renamed = f.requests[1];
+  assert.equal(renamed.agentId, original.agentId);
+  assert.equal(renamed.sessionId, original.sessionId);
+  assert.notEqual(renamed.idempotencyKey, original.idempotencyKey);
+  assert.match(renamed.message, /agent name is "Renamed"/);
+  assert.match(renamed.message, /including a room named for your prior agent name/);
+  assertIdentityGuidance(renamed.message);
+  assert.deepEqual(f.requests[0], original);
+  await f.create()(); assert.equal(f.requests.length, 2);
 });

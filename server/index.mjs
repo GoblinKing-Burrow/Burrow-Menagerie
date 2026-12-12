@@ -108,7 +108,7 @@ function archiveQuery(query = {}) {
   if (query.date !== undefined) out.date = text(query.date, 'date', 10);
   if (query.timeZone !== undefined) out.timeZone = text(query.timeZone, 'time_zone', 100);
   if (query.search !== undefined) out.search = text(query.search, 'search', 500, true);
-  if (query.agentId !== undefined) out.agentId = id(query.agentId);
+  if (query.agentId !== undefined) out.agentId = text(query.agentId, 'agent_id', 256);
   if (query.cursor !== undefined) out.cursor = text(query.cursor, 'cursor', 256);
   if (query.limit !== undefined) {
     if (typeof query.limit !== 'string' || !/^[1-9]\d{0,2}$/.test(query.limit) || Number(query.limit) > 200) fail('invalid_limit');
@@ -633,16 +633,7 @@ export async function activate(context) {
     object(request.query ?? {}, []);
     // Build the complete filter catalog from one mod-owned snapshot, before any
     // day/category/page filters. Never enumerate unrelated native identities.
-    const snapshot = await world.read();
-    const participants = new Map(snapshot.residents.map(resident => [resident.agentId, { agentId: resident.agentId, name: resident.name }]));
-    const include = agentId => {
-      if (!participants.has(agentId)) participants.set(agentId, { agentId });
-    };
-    const includeParty = party => { if (party?.kind === 'agent') include(party.agentId); };
-    for (const entry of snapshot.registry) { includeParty(entry.from); includeParty(entry.to); }
-    for (const entry of snapshot.interactions) for (const party of entry.participants) includeParty(party);
-    for (const entry of snapshot.dreams) include(entry.agentId);
-    return ok({ participants: [...participants.values()].sort((a, b) => a.agentId < b.agentId ? -1 : a.agentId > b.agentId ? 1 : 0), complete: true });
+    return ok(await world.archiveParticipants());
   });
   for (const [kind, method] of [['gifts', 'listRegistry'], ['interactions', 'listInteractions'], ['dreams', 'listDreams']]) {
     add('get', `/archive/${kind}`, async request => ok(await world[method](archiveQuery(request.query))));

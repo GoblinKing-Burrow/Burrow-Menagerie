@@ -213,3 +213,32 @@ test('mounted delete confirmation writes through real registered DELETE then sur
   await h.boot();
   assert.deepEqual((await h.request('GET', '/residents/kerning')).body.inventory, []);
 });
+
+test('mounted notebook create/edit accepts 8000 emoji through registered routes and survives restart', async t => {
+  const h = await setup(t);
+  h.button('Notebook · 0').click();
+  for (const action of ['Add note', 'Edit']) {
+    h.button(action).click();
+    h.set('Note', '😀'.repeat(8001));
+    const before = clone(h.settingsData.get(WORLD_SETTING_KEY));
+    await h.submit();
+    assert.deepEqual(h.settingsData.get(WORLD_SETTING_KEY), before);
+    assert.equal(h.field('Note').value, '😀'.repeat(8001));
+    h.set('Note', '😀'.repeat(8000));
+    await h.submit();
+    assert.equal(h.root.querySelector('form'), null);
+    const saved = h.settingsData.get(WORLD_SETTING_KEY).notebook;
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].text, '😀'.repeat(8000));
+  }
+  await h.boot();
+  const read = await h.request('GET', '/residents/kerning/notebook');
+  assert.equal(read.body.entries[0].text, '😀'.repeat(8000));
+  const before = clone(h.settingsData.get(WORLD_SETTING_KEY));
+  for (const method of ['POST', 'PUT']) {
+    const url = '/residents/kerning/notebook' + (method === 'PUT' ? `/${read.body.entries[0].id}` : '');
+    const denied = await h.request(method, url, { operationKey: `denied-${method}`, text: '😀'.repeat(8000) }, { enabled: true, authenticated: false });
+    assert.equal(denied.status, 401);
+  }
+  assert.deepEqual(h.settingsData.get(WORLD_SETTING_KEY), before);
+});

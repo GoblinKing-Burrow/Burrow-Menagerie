@@ -82,3 +82,73 @@ test('participant catalog requires operator auth, rejects all query fields, and 
   assert.equal(f.writes, writes);
   assert.deepEqual(f.snapshot(), before);
 });
+
+
+test('Archive catalog identities round-trip exactly through registered selection routes', async () => {
+  const f = await fixture();
+  const identities = ['a'.repeat(97), 'b'.repeat(256), '访客🦝', '访客🦝 ', 'A'.repeat(97)];
+  for (const [index, identity] of identities.entries()) {
+    await f.world.recordInteraction({ participants: [party('gerald'), party(identity)], what: `identity ${index}`, operationKey: `identity-${index}`, ...meta('gerald') });
+  }
+  const before = f.snapshot(), writes = f.writes;
+  const catalog = await f.request();
+  for (const [index, identity] of identities.entries()) {
+    assert(catalog.body.participants.some(p => p.agentId === identity));
+    const selected = await f.request('/archive/interactions', { agentId: identity, limit: '1' });
+    assert.equal(selected.status, 200);
+    assert.equal(selected.body.entries.length, 1);
+    assert.equal(selected.body.entries[0].what, `identity ${index}`);
+    assert.equal(selected.body.hasMore, false);
+  }
+  assert.equal(f.writes, writes);
+  assert.deepEqual(f.snapshot(), before);
+});
+
+test('Archive selection rejects invalid identities and unauthorized reads without writes', async () => {
+  const f = await fixture();
+  const before = f.snapshot(), writes = f.writes;
+  for (const path of ['/archive/interactions', '/archive/gifts', '/archive/dreams']) {
+    for (const agentId of ['', '   ', 42, null, [], {}, 'x'.repeat(257)]) {
+      const response = await f.request(path, { agentId });
+      assert.equal(response.status, 400);
+      assert.equal(response.body.error, 'invalid_agent_id');
+    }
+    for (const auth of [null, {}, { enabled: true, authenticated: false }]) {
+      const response = await f.request(path, { agentId: '访客🦝' }, auth);
+      assert.equal(response.status, 401);
+      assert.equal(response.body.error, 'operator_authentication_required');
+      assert.equal(response.body.entries, undefined);
+    }
+  }
+  assert.equal(f.writes, writes);
+  assert.deepEqual(f.snapshot(), before);
+});
+
+
+test('queued participant projection matches the full-world reference and observes fresh durable writes', async () => {
+  const f = await fixture();
+  await f.world.writeDream({ agentId: 'dreamer', text: 'x'.repeat(4000), operationKey: 'large-dream', ...meta('dreamer') });
+  await f.world.writeNotebook({ agentId: 'gerald', text: '🦝'.repeat(4000), operationKey: 'large-note', ...meta('gerald') });
+  const pending = f.world.recordInteraction({ participants: [party('访客🦝'), party('gerald')], what: 'fresh queued entry', operationKey: 'queued-catalog', ...meta('gerald') });
+  const projected = f.world.archiveParticipants();
+  await pending;
+  const actual = await projected;
+  const snapshot = await f.world.read();
+  const participants = new Map(snapshot.residents.map(r => [r.agentId, { agentId: r.agentId, name: r.name }]));
+  const include = id => { if (!participants.has(id)) participants.set(id, { agentId: id }); };
+  const includeParty = p => { if (p?.kind === 'agent') include(p.agentId); };
+  for (const row of snapshot.registry) { includeParty(row.from); includeParty(row.to); }
+  for (const row of snapshot.interactions) row.participants.forEach(includeParty);
+  for (const row of snapshot.dreams) include(row.agentId);
+  const expected = { participants: [...participants.values()].sort((a,b) => a.agentId < b.agentId ? -1 : a.agentId > b.agentId ? 1 : 0), complete: true };
+  assert.deepEqual(actual, expected);
+  assert(actual.participants.some(p => p.agentId === '访客🦝'));
+  const writes = f.writes;
+  assert.deepEqual((await f.request()).body, { ok: true, ...expected });
+  actual.participants[0].name = 'mutated output';
+  assert.deepEqual(await f.world.archiveParticipants(), expected);
+  // A separately admitted writer must be visible: the projection cannot use a cached world.
+  await f.world.recordInteraction({ participants: [party('later'), party('gerald')], what: 'later', operationKey: 'later-catalog', ...meta('gerald') });
+  assert((await f.request()).body.participants.some(p => p.agentId === 'later'));
+  assert.equal(f.writes, writes + 1);
+});

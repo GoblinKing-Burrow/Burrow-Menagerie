@@ -121,17 +121,28 @@ export function createSocialVisits(context, { residents, ownerAgents, now = () =
       p.sessionIdempotencyKey ??= p.attempts > 0
         ? `menagerie-visit:${p.eventCursor}:${p.resident}`
         : `menagerie-visit-session:v1:${p.resident}`;
-      p.attempts++; note(state, p, 'dispatching', 'submission_started'); await save(state);
+      await save(state);
+      let session;
       try {
         // Core scopes session keys by owner/mod. Preserve this pending binding
         // across retries, including the legacy migration exception above.
-        const session = await context.agents.sessions.create({ agentId: p.owner, idempotencyKey: p.sessionIdempotencyKey });
+        session = await context.agents.sessions.create({ agentId: p.owner, idempotencyKey: p.sessionIdempotencyKey });
         if (!session?.sessionId || session.agentId !== p.owner) throw Error('invalid_visit_session');
         const latest = await runs.activity({ agentIds: [p.owner, p.resident] });
         if (!Array.isArray(latest?.runs)) throw Error('invalid_visit_activity');
         if (latest.runs.some(r => r.agentId === p.owner || r.agentId === p.resident)) {
-          p.attempts--; note(state, p, 'deferred', 'participant_busy'); await save(state); continue;
+          note(state, p, 'deferred', 'participant_busy'); await save(state); continue;
         }
+      } catch {
+        // Setup failure proves nothing about earlier submissions. Retain their
+        // uncertainty/count and the frozen binding, but charge no new attempt.
+        note(state, p, p.attempts > 0 ? 'uncertain' : 'deferred', 'setup_deferred');
+        await save(state); continue;
+      }
+      // Keep persistence outside the dispatch catch: a failed/ambiguous write
+      // must never fall through to submit or be overwritten as a setup failure.
+      p.attempts++; note(state, p, 'dispatching', 'submission_started'); await save(state);
+      try {
         const result = await context.agents.turns.submit({ agentId: p.owner, sessionId: session.sessionId,
           idempotencyKey: `menagerie-visit:${p.eventCursor}:${p.resident}`, message: prompt(p.resident) });
         if (!result?.turn?.id || result.turn.agentId !== p.owner) throw Error('invalid_visit_turn');

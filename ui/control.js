@@ -159,7 +159,7 @@ export function mountControl({ root, api }) {
       status.setAttribute("role", "status");
       const form = el("form", { "aria-label": entry ? "Edit note" : "New note" });
       const title = el("input", { value: draft.title, maxLength: 200, "aria-label": "Draft title" });
-      const text = el("textarea", { value: draft.text, required: true, maxLength: 8000, "aria-label": "Draft text", className: "home-draft-text" });
+      const text = el("textarea", { value: draft.text, required: true, "aria-label": "Draft text", className: "home-draft-text" });
       const feedback = el("p", { role: draft.error ? "alert" : "status", "aria-live": "polite", text: draft.error || "" });
       const save = el("button", { type: "submit", text: "Save", className: "primary" });
       const cancel = button("Cancel", () => {
@@ -183,7 +183,7 @@ export function mountControl({ root, api }) {
       form.addEventListener("submit", async event => {
         event.preventDefault();
         if (draft.busy || !alive() || !form.isConnected) return;
-        text.setCustomValidity(text.value.trim() ? "" : "Enter a note.");
+        text.setCustomValidity(!text.value.trim() ? "Enter a note." : [...text.value].length > 8000 ? "Use at most 8000 code points." : "");
         if (!form.reportValidity()) return;
         draft.title = title.value; draft.text = text.value;
         const payload = { title: draft.title, text: draft.text };

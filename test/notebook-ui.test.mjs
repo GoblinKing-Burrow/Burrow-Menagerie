@@ -102,7 +102,7 @@ test("blank notebook text does not write and field lengths match world limits", 
   h.button("Add note").click();
   assert.equal(h.root.querySelector("input").maxLength, 200);
   const text = h.root.querySelector("textarea");
-  assert.equal(text.maxLength, 8000);
+  assert.equal(text.hasAttribute("maxlength"), false);
   text.value = "   \n";
   h.submit(); await tick();
   assert.equal(h.writes().length, 0);
@@ -200,4 +200,32 @@ test('pending note deletion cannot replace another draft or leave a stale delete
   resolve({ok:true,deleted:true,entryId:note.id});await tick();assert.equal(h.root.querySelector('textarea'),input);assert.equal(input.value,'Unsubmitted');
   assert.ok(h.button('Notebook · 1'));assert.equal(h.root.querySelectorAll('.home-entry-list button').length,1);h.button('Cancel').click();
   assert.match(h.root.querySelector('.home-reader').textContent,/Keep this/);h.cleanup();
+});
+
+for (const action of ['Add note', 'Edit']) test(`mounted notebook ${action} counts code points and preserves rejected draft`, async () => {
+  const h = await fixture(async (_p, i) => ({ ok: true, entry: { ...note, ...JSON.parse(i.body) } }));
+  try {
+    h.button(action).click();
+    const text = h.root.querySelector('textarea');
+    assert.equal(text.hasAttribute('maxlength'), false);
+    text.value = '😀'.repeat(8001);
+    text.dispatchEvent(h.event('input'));
+    h.submit(); await tick();
+    assert.equal(h.writes().length, 0);
+    assert.equal(text.value, '😀'.repeat(8001));
+    assert.match(text.validationMessage, /8000 code points/);
+    h.button('Inventory · 1').click();
+    h.button('Notebook · 1').click();
+    h.button(action).click();
+    const reopened = h.root.querySelector('textarea');
+    assert.equal(reopened.value, '😀'.repeat(8001));
+    reopened.value = '😀'.repeat(8000);
+    reopened.dispatchEvent(h.event('input'));
+    assert.equal(reopened.validationMessage, '');
+    h.submit(); await tick();
+    assert.equal(h.writes().length, 1);
+    assert.equal(h.writes()[0].method, action === 'Edit' ? 'PUT' : 'POST');
+    assert.equal(h.writes()[0].payload.text, '😀'.repeat(8000));
+    assert.equal(h.root.querySelector('form'), null);
+  } finally { h.cleanup(); }
 });
