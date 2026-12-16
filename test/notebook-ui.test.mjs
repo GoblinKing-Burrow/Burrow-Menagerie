@@ -100,7 +100,7 @@ test("failed create and edit retain text, re-enable Save, and reuse keys only fo
 test("blank notebook text does not write and field lengths match world limits", async () => {
   const h = await fixture(async () => { throw Error("must not write"); });
   h.button("Add note").click();
-  assert.equal(h.root.querySelector("input").maxLength, 200);
+  assert.equal(h.root.querySelector("input").hasAttribute("maxlength"), false);
   const text = h.root.querySelector("textarea");
   assert.equal(text.hasAttribute("maxlength"), false);
   text.value = "   \n";
@@ -219,9 +219,13 @@ for (const action of ['Add note', 'Edit']) test(`mounted notebook ${action} coun
     h.button(action).click();
     const reopened = h.root.querySelector('textarea');
     assert.equal(reopened.value, '😀'.repeat(8001));
+    const title = h.root.querySelector('input');
+    title.value = '😀'.repeat(201); title.dispatchEvent(h.event('input'));
     reopened.value = '😀'.repeat(8000);
     reopened.dispatchEvent(h.event('input'));
     assert.equal(reopened.validationMessage, '');
+    h.submit(); assert.equal(h.writes().length, 0); assert.match(title.validationMessage, /200 code points/);
+    title.value = '😀'.repeat(200); title.dispatchEvent(h.event('input'));
     h.submit(); await tick();
     assert.equal(h.writes().length, 1);
     assert.equal(h.writes()[0].method, action === 'Edit' ? 'PUT' : 'POST');

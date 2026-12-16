@@ -1,3 +1,11 @@
+// JSON Schema counts Unicode code points. Stop at the first excess point
+// without allocating an array proportional to a pasted draft.
+export function exceedsPoints(value, max) {
+  if (value.length <= max) return false;
+  let count = 0;
+  for (const _ of value) if (++count > max) return true;
+  return false;
+}
 export function el(tag, attrs = {}, ...children) {
   const n = document.createElement(tag);
   for (const [k,v] of Object.entries(attrs)) {

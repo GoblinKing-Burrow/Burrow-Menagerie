@@ -1,4 +1,5 @@
 import {
+  exceedsPoints,
   el,
   button,
   field,
@@ -331,7 +332,7 @@ export function mountSettings(ctx) {
         value: r[key] || "",
         "aria-label": label,
         required: true,
-        maxLength: key === "id" ? 96 : 64,
+        ...(key === "id" ? { maxLength: 96 } : {}),
       });
       identity.append(field(label, inputs[key]));
     }
@@ -443,6 +444,7 @@ export function mountSettings(ctx) {
         el("p", { text: "Save the resident before adding an avatar." }),
       );
     const read = (validate = false) => {
+      if (validate && inputs.name.value.length > 64) throw new Error("Displayed name exceeds 64 UTF-16 units.");
       if (
         validate &&
         owner.value &&
@@ -610,7 +612,6 @@ export function mountSettings(ctx) {
       fields[key] = el("textarea", {
         value: resident[key] || "",
         rows: 24,
-        maxLength: 100000,
         spellcheck: false,
         "aria-label": label,
       });
@@ -645,10 +646,12 @@ export function mountSettings(ctx) {
     editor.append(form);
     bind(
       form,
-      () =>
-        Object.fromEntries(
-          Object.entries(fields).map(([k, input]) => [k, input.value]),
-        ),
+      (validate = false) => {
+        if (validate) for (const [key, input] of Object.entries(fields)) {
+          if (exceedsPoints(input.value, 100000)) throw new Error(`${labels[key]} exceeds 100000 code points.`);
+        }
+        return Object.fromEntries(Object.entries(fields).map(([k, input]) => [k, input.value]));
+      },
       (values) => {
         for (const key in fields) fields[key].value = values[key];
       },
@@ -1003,7 +1006,7 @@ export function mountSettings(ctx) {
     parent.append(panel);
     const enabled = el("input", { type: "checkbox" }),
       cron = el("input", { required: true }),
-      prompt = el("textarea", { rows: 6, maxLength: 16000 }),
+      prompt = el("textarea", { rows: 6 }),
       model = modelSelector(models, config || {}, {
         inherit: true,
         prefix: "Dream ",
@@ -1037,16 +1040,19 @@ export function mountSettings(ctx) {
       );
       bind(
         form,
-        (validate = false) => ({
-          enabled: enabled.checked,
-          cron: cron.value,
-          prompt: prompt.value,
-          ...(validate
-            ? modelValue(model, {
-                allowedPair: !enabled.checked ? acceptedPair : undefined,
-              })
-            : { selection: model.value }),
-        }),
+        (validate = false) => {
+          if (validate && prompt.value.length > 16000) throw new Error("Reflection prompt exceeds 16000 UTF-16 units.");
+          return {
+            enabled: enabled.checked,
+            cron: cron.value,
+            prompt: prompt.value,
+            ...(validate
+              ? modelValue(model, {
+                  allowedPair: !enabled.checked ? acceptedPair : undefined,
+                })
+              : { selection: model.value }),
+          };
+        },
         restore,
         async (p) => {
           const result = await s.request(

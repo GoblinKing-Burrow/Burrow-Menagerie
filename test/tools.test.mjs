@@ -362,7 +362,7 @@ test('emitted tool descriptions retain visit journals and immersive gift recordi
     assert.doesNotMatch(description, /keep.*(?:brief|concise)/i);
   }
   assert.match(tools.get('menagerie_exchange').description, /receive_operator in the same turn/);
-  assert.match(tools.get('menagerie_exchange').description, /Keep routine bookkeeping out of the response, not out of execution/);
+  assert.match(tools.get('menagerie_exchange').description, /Use tool receipts for claims about saved changes/);
 });
 
 test('notebook registered handlers preserve code-point boundaries through durable restart and replay', async t => {
@@ -412,13 +412,25 @@ test('notebook registered handlers preserve code-point boundaries through durabl
     await assert.rejects(h.invoke({ ...update, text: 'changed' }), WorldError);
     await assert.rejects(h.invoke(update, null), code('trusted_agent_caller_required'));
     await assert.rejects(h.invoke(update, caller('outsider')), code('resident_required'));
-    await assert.rejects(h.invoke({ ...input, operationKey: 'title', title: '😀'.repeat(101) }), code('invalid_tool_input'));
+    await assert.rejects(h.invoke({ ...input, operationKey: 'title', title: '😀'.repeat(201) }), code('invalid_tool_input'));
     assert.equal(writes, before);
     assert.equal(await readFile(file, 'utf8'), unchanged);
   }
   const before = writes;
-  await assert.rejects(h.tools.get('menagerie_dream').handler({ operation: 'write', operationKey: 'dream', text: '😀'.repeat(10001) }, caller()), code('invalid_tool_input'));
+  await assert.rejects(h.tools.get('menagerie_dream').handler({ operation: 'write', operationKey: 'dream', text: '😀'.repeat(20001) }, caller()), code('invalid_tool_input'));
   assert.equal(writes, before);
+  const title = '😀'.repeat(200), tag = '🦉'.repeat(64), body = '😀'.repeat(20000);
+  await h.invoke({ operation: 'write', operationKey: 'unicode-title', title, tags: [tag], text: 'note' });
+  await h.tools.get('menagerie_dream').handler({ operation: 'write', operationKey: 'dream', title, text: body }, caller());
+  const item = { name: '😀'.repeat(256), description: '🦉'.repeat(4000), quantity: 1, consumable: false };
+  await h.tools.get('menagerie_inventory').handler({ operation: 'add', operationKey: 'unicode-item', item }, caller());
+  h = await boot();
+  const saved = await h.world.read();
+  assert.equal(saved.notebook.at(-1).title, title);
+  assert.deepEqual(saved.notebook.at(-1).tags, [tag]);
+  assert.equal(saved.dreams.at(-1).text, body);
+  assert.equal(saved.items.at(-1).name, item.name);
+  assert.equal(saved.items.at(-1).description, item.description);
   const exact = ' \n😀e\u0301\r\n🦉 ' ;
   const literal = await h.invoke({ operation: 'write', operationKey: 'literal', text: exact });
   h = await boot();

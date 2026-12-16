@@ -598,7 +598,21 @@ test('context never silently trims a large full notebook to fit Core provider li
   const state = clone(f.settingsData.get(WORLD_SETTING_KEY));
   for (let i = 0; i < 120; i++) state.notebook.push({ id: `note-${i}`, agentId: 'test-resident', text: 'x'.repeat(8000), writtenBy: { kind: 'operator' }, createdAt: '2026-11-02T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z', revisions: [] });
   f.settingsData.set(WORLD_SETTING_KEY, state); await f.boot();
-  await assert.rejects(f.provider({ agentId: 'test-resident', sessionId: 'large' }, {}), /resident_context_too_large/);
+  const records = await f.provider({ agentId: 'test-resident', sessionId: 'large' }, {});
+  assert.ok(Buffer.byteLength(JSON.stringify(records)) <= 900000);
+  const notes = JSON.parse(records.context[0].content);
+  assert.ok(notes.length > 0 && notes.length < 120);
+  assert.equal(JSON.parse(records.context.at(-1).content).categories[0].included, notes.length);
+  const missing = state.notebook.find(row => !notes.some(note => note.id === row.id));
+  const args = { operation: 'lookup', category: 'notebook', entryId: missing.id };
+  const first = await f.invokeTool('menagerie_notebook', args, 'test-resident');
+  assert.equal(first.complete, false);
+  const next = { ...args, cursor: first.nextCursor };
+  const last = await f.invokeTool('menagerie_notebook', next, 'test-resident');
+  assert.deepEqual(JSON.parse(first.jsonPart + last.jsonPart), missing);
+  assert.equal(last.nextCursor, null);
+  await assert.rejects(f.invokeTool('menagerie_notebook', next, 'guardian'), /resident_required/);
+  await assert.rejects(f.invokeTool('menagerie_notebook', { ...args, agentId: 'test-resident' }, 'guardian'), /invalid_tool_input/);
 });
 
 test('native oversized Unicode turn segments are retained exactly, missing/mismatched pieces never claim complete history', async () => {
@@ -1270,13 +1284,12 @@ test('emitted profile and shared visit instructions preserve immersion and optio
   const visit = shared.context.find(file => file.name === 'menagerie-visit').content;
   const tool = profile.profileFiles.find(file => file.name === 'TOOL_GUIDANCE.md').content;
   for (const text of [roleplay, visit, tool]) {
-    assert.match(text, /bookkeeping out|do not narrate routine bookkeeping/i);
+    assert.doesNotMatch(text, /bookkeeping out|do not narrate routine bookkeeping|naturally in character/i);
     assert.doesNotMatch(text, /Bring a concrete activity|short, unhurried/i);
   }
   assert.match(visit, /Activities are optional; the visitor and resident shape the encounter together/);
   assert.match(roleplay, /Explain an operational boundary only when it materially affects the current interaction/);
-  assert.match(roleplay, /Keeping bookkeeping out of dialogue does not mean omitting the tool action/);
-  assert.match(tool, /Keep the response naturally in character; do not narrate routine bookkeeping/);
+  assert.match(tool, /Follow the profile and operator preferences for presentation/);
   assert.match(roleplay, /lasting gift or belonging.*same turn/);
   assert.match(tool, /Record established lasting gifts in the same turn/);
   assert.match(tool, /separate stable operation keys/);
@@ -1356,4 +1369,15 @@ test('previously saved assignments get setup on upgrade without an assignment wr
   assert.equal(f.calls.submitted.length, 2);
   assert.equal(f.calls.submitted.at(-1).agentId, 'guardian');
   assert.deepEqual(f.settingsData.get(WORLD_SETTING_KEY), before, 'setup does not reassign residents or change journal');
+});
+
+test('profile documents round trip schema-length Unicode; over-limit edits leave originals intact', async () => {
+  const f = await ready(), url = '/residents/test-resident';
+  const soul = '😀'.repeat(100000), orientation = '🦉'.repeat(100000);
+  assert.equal((await f.request('PUT', url, { body: { soul, orientation } })).status, 200);
+  assert.equal((await f.request('PUT', url, { body: { soul: soul + '!' } })).status, 400);
+  await f.boot();
+  const result = await f.request('GET', url);
+  assert.equal(result.body.resident.soul, soul);
+  assert.equal(result.body.resident.orientation, orientation);
 });

@@ -76,7 +76,12 @@ test('Cancel discards new and existing item drafts, restores focus and never wri
 
 test('name, positive safe whole quantity and field length validation prevent invalid writes',async t=>{
   const h=await fixture(t,()=>{throw Error('must not write');});h.button('Add item').click();
-  assert.equal(h.field('Name').maxLength,256);assert.equal(h.field('Description').maxLength,4000);
+  for(const [label,max] of [['Name',256],['Description',4000]]) {
+    assert.equal(h.field(label).hasAttribute('maxlength'),false);
+    const over='😀'.repeat(max+1);h.set(label,over);h.submit();
+    assert.equal(h.field(label).value,over);assert.match(h.field(label).validationMessage,/code points/);
+    h.set(label,'😀'.repeat(max));assert.equal(h.field(label).validationMessage,'');
+  }
   h.set('Name','  \n');h.submit();assert.equal(h.field('Name').validationMessage,'Enter an item name.');
   h.set('Name','Valid');assert.equal(h.field('Name').validationMessage,'');
   for(const amount of ['0','-1','1.5','','9007199254740992']) {

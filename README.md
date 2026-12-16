@@ -20,7 +20,7 @@ The standalone suite exercises disposable async-contract and jsdom UI fixtures. 
 
 ## Resident defaults and lifecycle
 
-`POST /residents` requires an operator-chosen stable `id`, `name`, `soul`, `orientation`, `modelConnectionId` and `model`. Soul/Orientation may be empty and are not filled with invented biography. Limits match native identity selection: ID 96 characters (`A–Z a–z 0–9 . _ -`, except `.` and `..`), name 64, model connection 128 and model 256. Soul and Orientation each allow 100,000 characters. Model selection comes from the safe authenticated Core model catalog.
+`POST /residents` requires an operator-chosen stable `id`, `name`, `soul`, `orientation`, `modelConnectionId` and `model`. Soul/Orientation may be empty and are not filled with invented biography. Limits match native identity selection: ID 96 characters (`A–Z a–z 0–9 . _ -`, except `.` and `..`), name 64, model connection 128 and model 256. Soul and Orientation each allow 100,000 Unicode code points. Authored tool text (including titles, tags, item names and narratives) follows JSON Schema code-point counting, not UTF-16 length. This does not change native identity limits, atomic record counts or the independent context byte budget. Display names use the native 64 UTF-16 unit limit. Model selection comes from the safe authenticated Core model catalog.
 
 When flags are omitted:
 
@@ -54,11 +54,11 @@ Every native resident turn obtains fresh records through the registered provider
 - `SOUL.md`: exactly the saved resident Soul.
 - `ORIENTATION.md`: exactly the saved resident Orientation.
 - `TOOL_GUIDANCE.md`: Burrow-owned fixed `MENAGERIE_TOOL_GUIDANCE`.
-- Full current notebook, excluding revision history—not a top-N or inferred summary.
+- Current notebook without revision history.
 - Current positive inventory holdings, including provenance/annotations and owner vs holder, excluding verbose item history.
 - Latest 30 shared participant-authored interaction records, without edit history.
 
-No generic Core Rules are returned. An unavailable native identity/provider or an oversized full context fails closed rather than substituting an engineering profile or silently trimming the notebook. Core's native profile boundary still owns final validation/timeout/cancellation.
+No generic Core Rules are returned. Ordinary turns keep all three sections when they fit. Above 900,000 serialized UTF-8 bytes, memory-selection reports included and eligible counts for random whole entries drawn in rounds across categories. Identity and guidance stay mandatory. Dream handling is unchanged. Residents can privately browse originals with menagerie_notebook lookup (see docs/state.md). Core's native profile boundary still owns final validation/timeout/cancellation.
 
 The world/tool implementation registers `menagerie_profile`, `menagerie_notebook`, `menagerie_inventory`, `menagerie_exchange`, `menagerie_registry`, `menagerie_interaction` and `menagerie_dream`. Inventory is for lasting belongings and deliberately tracked supplies, not routine meals or tossed snacks; established secret food stashes stay permanent (`consumable:false`) without hidden stock accounting. Models explicitly write their own notebook/holdings/reflections; ordinary authorized agents may give gifts without stock. Shared transfers and affected inventory persist together. Actor/source/session/run metadata comes from trusted Core caller identity, never model arguments. Missing who/why/meaning/feelings are not backfilled. See [state/tool contract](docs/state.md).
 
@@ -76,7 +76,7 @@ Configuration is exactly:
 }
 ```
 
-The model pair is either both `null` (inherit the resident model) or an exact available Core catalog pair. Configuration PUT requires all five fields. `prompt` allows empty through 16,000 characters; it is appended after fixed light-reflection/tooling guidance, never a replacement for that guidance. Cron parsing, recurrence, DST, overlap and effective operator timezone are Core scheduler responsibilities; this mod has no local timer or timezone override. Existing jobs can still be paused if their prior model becomes unavailable; enabling validates the catalog again.
+The model pair is either both `null` (inherit the resident model) or an exact available Core catalog pair. Configuration PUT requires all five fields. `prompt` allows empty through 16,000 UTF-16 units; it is appended after fixed light-reflection/tooling guidance, never a replacement for that guidance. Cron parsing, recurrence, DST, overlap and effective operator timezone are Core scheduler responsibilities; this mod has no local timer or timezone override. Existing jobs can still be paused if their prior model becomes unavailable; enabling validates the catalog again.
 
 No job is created at resident creation. Saving configuration creates/updates a single ordinary Core scheduler **prompt** job, disabled unless the operator supplied `enabled:true`. Run-now may create the default **disabled** job and manually trigger it without enabling recurrence. The dedicated session uses `menagerie-dream-${id}` with `contextMode:'fresh'`. For native IDs longer than 81 characters the suffix is the full SHA-256 digest of the ID, preserving deterministic uniqueness within Core’s existing 96-character session limit. Native resident creation accepts the full 96-character ID limit.
 

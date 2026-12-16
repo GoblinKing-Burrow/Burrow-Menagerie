@@ -347,8 +347,8 @@ test('emitted invitation preserves journal and lasting-gift duties while activit
   assert.match(message, /If contact did not happen, do not record a completed visit/);
   assert.match(message, /journal tool is unavailable, converse without inventing a saved record/);
   assert.match(message, /record any established lasting gift in the same turn/);
-  assert.match(message, /Stay naturally in character and keep routine bookkeeping out of the conversation/);
-  assert.match(message, /does not mean skipping the journal or world-state writes/);
+  assert.match(message, /Follow the participants’ profiles and operator preferences for presentation/);
+  assert.match(message, /Presentation does not replace journal or world-state writes/);
   assert.doesNotMatch(message, /short, unhurried|Bring a concrete activity|No required gift, snack, or inventory change/i);
 });
 

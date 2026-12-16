@@ -174,7 +174,11 @@ test('explicit visit save sends the exact operator contract, selects the signed 
   const h = fixture(t, () => pending.promise, (url, values) => ({ ok: true, entry: operatorVisit(values) }));
   const f = await composer(h); await tick(); assert.equal(document.activeElement, f.text);
   assert.match(h.root.querySelector('form').textContent, /Signed by Goblin King/);
-  assert.equal(f.text.maxLength, 4000); assert.ok(f.date.required);
+  assert.equal(f.text.hasAttribute('maxlength'), false); assert.ok(f.date.required);
+  f.text.value = '😀'.repeat(4001); f.submit();
+  assert.match(f.text.validationMessage, /4000 code points/);
+  assert.equal(f.text.value, '😀'.repeat(4001));
+  assert.equal(h.calls.filter(c => c.method !== 'GET').length, 0);
   f.date.value = '2026-11-01'; f.text.value = 'We crossed the bridge.\n<Literal> memory.';
   f.submit(); await tick();
   const [call] = h.calls.filter(c => c.method !== 'GET'); assert.equal(call.method, 'POST'); assert.equal(call.url, '/residents/r0/visit-log');

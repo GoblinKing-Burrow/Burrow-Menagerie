@@ -166,3 +166,14 @@ test('distinct 81-character residents retain distinct full-digest sessions and j
   }
   assert.deepEqual(f.calls, { create: 2, update: 0, trigger: 2 });
 });
+
+test('empty supplemental prompt survives scheduler normalization and restart across resident ID lengths', async () => {
+  for (let length = 1; length <= 96; length++) {
+    const f = identityFixture(), id = 'a'.repeat(length);
+    await f.fresh().save(id, { prompt: '' });
+    f.jobs[0].prompt = f.jobs[0].prompt.trim();
+    assert.equal((await f.fresh().read(id)).prompt, '');
+    assert.deepEqual(await f.fresh().run(id), { id: f.jobs[0].id });
+    assert.deepEqual(f.calls, { create: 1, update: 0, trigger: 1 });
+  }
+});

@@ -55,7 +55,7 @@ The operator route persists an ID-only `residentDeletions` marker in `world/v1` 
 All eight tools use `availability:'mod-authorized'`, closed operation-specific JSON schemas, and runtime validation even for direct handler calls:
 
 - `menagerie_profile`: `read`, `update`; current assigned owner only, target `agentId` required. Update accepts `operationKey` and at least one of `soul`/`orientation`, never owner metadata or notebook fields.
-- `menagerie_notebook`: `read`, `write`, `update`; self resident only.
+- `menagerie_notebook`: `read`, `write`, `update`, `lookup`; self resident only. For `lookup`, choose `category` (notebook, inventory or recent-interactions), optionally `entryId`. Browse all current holdings, personal notes or participant interactions (including older interactions). Repeat with `cursor` from `nextCursor` until null; concatenate `jsonPart` per ID until `complete`, then parse. Restart on stale cursor; history is included.
 - `menagerie_inventory`: `list`, `add`, `update`, `delete`, `use`, `craft`, `notes`, `record_acquisition`; resident self or currently assigned parent targeting `agentId`.
 - `menagerie_exchange`: `gift`, `loan`, `return`, `receive_operator`; all authorized agents. Ordinary transfers derive giver from trusted caller; `receive_operator` derives receiver from caller.
 - `menagerie_registry`: `query`; all authorized agents; tool filters are `agentId`, UTC `date`, `limit`, `cursor`, without HTTP-only `search` or `timeZone`.

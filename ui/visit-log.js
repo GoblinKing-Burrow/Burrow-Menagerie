@@ -1,4 +1,4 @@
-import { el, button, field, path, scope, uuid } from './shared.js';
+import { exceedsPoints, el, button, field, path, scope, uuid } from './shared.js';
 
 const visitorName = entry => entry.source?.kind === 'operator' ? 'Goblin King' : entry.visitorAgentId;
 const calendarDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -91,7 +91,7 @@ export function mountVisitLog({ root, actions, api, agentId, drafts, writeReques
   function openEditor() {
     draft.visitedOn ??= localToday();
     const date = el('input', { type: 'date', required: true, max: '9999-12-31', value: draft.visitedOn });
-    const text = el('textarea', { className: 'home-draft-text', maxLength: 4000, required: true, value: draft.summary || '' });
+    const text = el('textarea', { className: 'home-draft-text', required: true, value: draft.summary || '' });
     const feedback = el('p', { 'aria-live': 'polite' });
     const save = el('button', { type: 'submit', className: 'primary', text: 'Save entry' });
     const cancel = button('Cancel', () => {
@@ -112,7 +112,7 @@ export function mountVisitLog({ root, actions, api, agentId, drafts, writeReques
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (draft.busy || s.signal.aborted || !form.isConnected) return;
-      text.setCustomValidity(text.value.trim() ? '' : 'Enter a visit log entry.');
+      text.setCustomValidity(!text.value.trim() ? 'Enter a visit log entry.' : exceedsPoints(text.value, 4000) ? 'Use at most 4000 code points.' : '');
       if (!form.reportValidity()) return;
       const payload = { visitedOn: date.value, summary: text.value };
       Object.assign(draft, payload);

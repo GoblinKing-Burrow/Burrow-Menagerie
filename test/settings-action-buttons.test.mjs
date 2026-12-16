@@ -92,6 +92,17 @@ for (const section of ["details", "profile-documents", "dreams"]) {
         "Discard needs existing action treatment",
       );
       const baseline = field.value;
+      assert.equal(field.hasAttribute('maxlength'), false);
+      const max = section === 'details' ? 64 : section === 'dreams' ? 16000 : 100000;
+      const over = '😀'.repeat(section === 'profile-documents' ? max : max / 2) + 'x';
+      field.value = over;
+      field.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      const before = requests.length;
+      field.form.requestSubmit();
+      assert.equal(field.value, over);
+      assert.equal(draft.dirty, true);
+      assert.equal(requests.length, before);
+      assert.match(field.form.textContent, new RegExp(`exceeds ${max}`));
       field.value = "Changed draft";
       field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
       assert.equal(draft.dirty, true);

@@ -12,15 +12,21 @@ function object(value, allowed, required = []) {
   if (!plain(value) || Object.keys(value).some(key => !allowed.includes(key)) || required.some(key => !own(value, key))) fail('invalid_fields');
   return value;
 }
+// Match JSON Schema maxLength for authored fields only. Identity, source,
+// operation and storage keys retain their existing code-unit contracts.
+const editorial = new Set(['text', 'title', 'tags', 'soul', 'orientation', 'item_name', 'description',
+  'what', 'where', 'why', 'occasion', 'notes', 'operator_statement', 'summary', 'unfinished']);
+export function fieldLength(value, field) {
+  if (!editorial.has(field)) return value.length;
+  let count = 0;
+  for (const _ of value) count++;
+  return count;
+}
 function text(value, name, max = 4000, empty = false) {
-  if (typeof value !== 'string' || value.length > max || (!empty && !value.trim())) fail(`invalid_${name}`);
+  if (typeof value !== 'string' || fieldLength(value, name) > max || (!empty && !value.trim())) fail(`invalid_${name}`);
   return value;
 }
-// Notebook bodies alone use Unicode code points; preserve the supplied text exactly.
-function notebookText(value) {
-  if (typeof value !== 'string' || [...value].length > 8000 || !value.trim()) fail('invalid_text');
-  return value;
-}
+const notebookText = value => text(value, 'text', 8000);
 function ownerId(value) {
   if (value === null) return null;
   if (typeof value !== 'string' || !/^[A-Za-z0-9._-]{1,96}$/.test(value) || ['.', '..'].includes(value)) fail('invalid_owner_agent_id');

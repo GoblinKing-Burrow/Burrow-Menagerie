@@ -1,9 +1,10 @@
+import { turnMemory, memoryOf } from './memory.mjs';
 import { createRoomPrompts } from './rooms.mjs';
 import { createResidentContinuity } from './continuity.mjs';
 import { createSocialVisits, visitConfiguration } from './visits.mjs';
 import { MENAGERIE_ROLEPLAY_GUIDANCE, MENAGERIE_VISIT_GUIDANCE } from './roleplay.mjs';
 import { createHash, randomUUID } from 'node:crypto';
-import { createWorldStore, WorldError } from './world.mjs';
+import { createWorldStore, WorldError, fieldLength } from './world.mjs';
 import { registerMenagerieTools, MENAGERIE_TOOL_GUIDANCE } from './tools.mjs';
 import { createLightDreams, collectDreamEvidence, checkCancelled, cancellable, dreamSessionId } from './dreams.mjs';
 
@@ -24,7 +25,7 @@ function object(value, allowed, required = []) {
   return value;
 }
 function text(value, field, max, empty = false) {
-  if (typeof value !== 'string' || value.length > max || (!empty && !value.trim())) fail(`invalid_${field}`);
+  if (typeof value !== 'string' || fieldLength(value, field) > max || (!empty && !value.trim())) fail(`invalid_${field}`);
   return value;
 }
 function id(value, field = 'agent_id', max = 96) {
@@ -386,25 +387,12 @@ export async function activate(context) {
     const snapshot = await cancellable(withResidentMetadata(agentId, () => world.read()), signal);
     const resident = snapshot.residents.find(entry => entry.agentId === agentId);
     if (!resident) fail('resident_not_found', 404);
-    const omitRevisions = ({ revisions: _history, ...entry }) => entry;
-    const notebook = snapshot.notebook.filter(entry => entry.agentId === agentId).map(omitRevisions);
-    const inventory = snapshot.items.filter(item => item.quantity > 0 && item.holder.kind === 'agent' && item.holder.agentId === agentId)
-      .map(({ history: _history, ...item }) => item);
-    const interactions = snapshot.interactions.filter(entry => entry.participants.some(who => who.kind === 'agent' && who.agentId === agentId))
-      .sort((a, b) => (b.when || b.createdAt).localeCompare(a.when || a.createdAt) || b.id.localeCompare(a.id)).slice(0, 30).map(omitRevisions);
-    const records = { profileFiles: [
+    const records = turnMemory([
       { name: 'SOUL.md', content: resident.soul },
       { name: 'ORIENTATION.md', content: resident.orientation },
       { name: 'TOOL_GUIDANCE.md', content: MENAGERIE_TOOL_GUIDANCE },
-    ], context: [
-      { name: 'notebook', content: JSON.stringify(notebook) },
-      { name: 'inventory', content: JSON.stringify(inventory) },
-      { name: 'recent-interactions', content: JSON.stringify(interactions) },
-    ] };
+    ], memoryOf(snapshot, agentId), sessionId === dreamSessionId(agentId));
     const baseBytes = Buffer.byteLength(JSON.stringify(records));
-    // Full current notebook is mandatory: fail closed rather than silently trim
-    // it to fit the host context boundary. Dream evidence can report truncation.
-    if (baseBytes > 900_000) fail('resident_context_too_large', 503);
     if (sessionId === dreamSessionId(agentId)) records.context.push({ name: 'day-conversations',
       content: JSON.stringify(await collectDreamEvidence(context, { agentId, signal, maxBytes: Math.min(450_000, 900_000 - baseBytes) })) });
     checkCancelled(signal);

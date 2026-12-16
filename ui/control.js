@@ -1,4 +1,4 @@
-import { el, button, field, path, scope, shell, records, inventoryRecords, uuid } from "./shared.js";
+import { exceedsPoints, el, button, field, path, scope, shell, records, inventoryRecords, uuid } from "./shared.js";
 
 // Legacy hosts version control.js by query. Relative imports keep the directory
 // (including a newer host's generation) but otherwise drop that version.
@@ -158,7 +158,7 @@ export function mountControl({ root, api }) {
       status.textContent = "";
       status.setAttribute("role", "status");
       const form = el("form", { "aria-label": entry ? "Edit note" : "New note" });
-      const title = el("input", { value: draft.title, maxLength: 200, "aria-label": "Draft title" });
+      const title = el("input", { value: draft.title, "aria-label": "Draft title" });
       const text = el("textarea", { value: draft.text, required: true, "aria-label": "Draft text", className: "home-draft-text" });
       const feedback = el("p", { role: draft.error ? "alert" : "status", "aria-live": "polite", text: draft.error || "" });
       const save = el("button", { type: "submit", text: "Save", className: "primary" });
@@ -167,7 +167,7 @@ export function mountControl({ root, api }) {
         show(entry ? entries.findIndex(item => item.id === entry.id) : selectedRecords.get(collectionKey) || 0);
         reader.focus({ preventScroll: true });
       });
-      title.addEventListener("input", () => { draft.title = title.value; });
+      title.addEventListener("input", () => { draft.title = title.value; title.setCustomValidity(""); });
       text.addEventListener("input", () => { draft.text = text.value; text.setCustomValidity(""); });
       function pending() {
         for (const control of [title, text, save, cancel]) control.disabled = !!draft.busy;
@@ -183,7 +183,8 @@ export function mountControl({ root, api }) {
       form.addEventListener("submit", async event => {
         event.preventDefault();
         if (draft.busy || !alive() || !form.isConnected) return;
-        text.setCustomValidity(!text.value.trim() ? "Enter a note." : [...text.value].length > 8000 ? "Use at most 8000 code points." : "");
+        title.setCustomValidity(exceedsPoints(title.value, 200) ? "Use at most 200 code points." : "");
+        text.setCustomValidity(!text.value.trim() ? "Enter a note." : exceedsPoints(text.value, 8000) ? "Use at most 8000 code points." : "");
         if (!form.reportValidity()) return;
         draft.title = title.value; draft.text = text.value;
         const payload = { title: draft.title, text: draft.text };
@@ -330,8 +331,8 @@ export function mountControl({ root, api }) {
       status.setAttribute("role", "status");
       const form = el("form", { "aria-label": entry ? "Edit item" : "New item" });
       form.dataset.draftKey = key;
-      const name = el("input", { value: draft.name, required: true, maxLength: 256 });
-      const description = el("textarea", { value: draft.description, maxLength: 4000 });
+      const name = el("input", { value: draft.name, required: true });
+      const description = el("textarea", { value: draft.description });
       const quantity = el("input", { type: "number", value: draft.quantity, required: true, min: 1, max: Number.MAX_SAFE_INTEGER, step: 1 });
       const use = el("select", {}, el("option", { value: "permanent", text: "Permanent" }), el("option", { value: "consumable", text: "Consumable" }));
       use.value = draft.consumable ? "consumable" : "permanent";
@@ -343,7 +344,7 @@ export function mountControl({ root, api }) {
         reader.focus({ preventScroll: true });
       });
       name.addEventListener("input", () => { draft.name = name.value; name.setCustomValidity(""); });
-      description.addEventListener("input", () => { draft.description = description.value; });
+      description.addEventListener("input", () => { draft.description = description.value; description.setCustomValidity(""); });
       quantity.addEventListener("input", () => { draft.quantity = quantity.value; quantity.setCustomValidity(""); });
       use.addEventListener("change", () => { draft.consumable = use.value === "consumable"; });
       function pending() {
@@ -360,7 +361,8 @@ export function mountControl({ root, api }) {
       form.addEventListener("submit", async event => {
         event.preventDefault();
         if (draft.busy || !alive() || !form.isConnected) return;
-        name.setCustomValidity(name.value.trim() ? "" : "Enter an item name.");
+        name.setCustomValidity(!name.value.trim() ? "Enter an item name." : exceedsPoints(name.value, 256) ? "Use at most 256 code points." : "");
+        description.setCustomValidity(exceedsPoints(description.value, 4000) ? "Use at most 4000 code points." : "");
         const amount = Number(quantity.value);
         quantity.setCustomValidity(Number.isSafeInteger(amount) && amount > 0 ? "" : "Enter a positive whole quantity.");
         if (!form.reportValidity()) return;
