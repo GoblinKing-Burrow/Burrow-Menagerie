@@ -8,12 +8,12 @@ test('resident deletion binds to saved identity, keeps draft on cancel/error, re
   const dom = new JSDOM('<main></main>');
   globalThis.document = dom.window.document;
   const resident = { agentId: 'fixture-moss', name: 'Moss' };
-  let confirms = false, fails = true, removed = false, attempts = 0, selector;
+  let confirms = false, fails = true, removed = false, attempts = 0;
   const root = document.querySelector('main');
   const cleanup = mountSettings({
     section: 'details', selectedAgentId: resident.agentId,
     primary: {replaceChildren: (...nodes) => root.replaceChildren(...nodes), clear: () => root.replaceChildren()},
-    navigate: fn => fn(), setDraft() {}, setEntitySelector: value => selector = value,
+    navigate: fn => fn(), setDraft() {},
     confirm: async options => {
       assert.equal(options.title, 'Delete Moss?');
       assert.match(options.message, /fixture-moss/);
@@ -42,13 +42,12 @@ test('resident deletion binds to saved identity, keeps draft on cancel/error, re
     confirms = true;
     remove.click(); await settle();
     assert.match(root.textContent, /Fixture removal temporarily unavailable/);
-    assert.equal(selector.selectedId, resident.agentId);
+    assert.equal(document.querySelector('.menagerie-resident-choice[aria-pressed=true]').dataset.residentId, resident.agentId);
     assert.equal(field.value, 'Unsaved');
     fails = false;
     remove.click(); await settle();
     assert.equal(attempts, 2);
-    assert.deepEqual(selector.items, []);
-    assert.equal(selector.selectedId, '');
+    assert.equal(document.querySelector('.menagerie-resident-choice'), null);
     assert.match(root.textContent, /Moss deleted/);
     assert.equal(remove.isConnected, false);
   } finally { cleanup(); dom.window.close(); delete globalThis.document; }

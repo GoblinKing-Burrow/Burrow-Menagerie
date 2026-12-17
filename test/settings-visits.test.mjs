@@ -30,8 +30,8 @@ function fixture(override, modern = true) {
     replaceChildren: (...n) => node.replaceChildren(...n),
     clear: () => node.replaceChildren(),
   });
-  let draft,
-    selector = "unchanged";
+  let draft;
+  const selectorUpdates = [];
   const calls = [];
   const cleanup = mountSettings({
     modId: "burrow-menagerie",
@@ -49,7 +49,7 @@ function fixture(override, modern = true) {
     ...(modern
       ? {
           setEntitySelector: (v) => {
-            selector = v;
+            selectorUpdates.push(v);
           },
         }
       : {}),
@@ -78,9 +78,7 @@ function fixture(override, modern = true) {
     get draft() {
       return draft;
     },
-    get selector() {
-      return selector;
-    },
+    selectorUpdates,
     edit(key, value) {
       const x = input(key);
       if (key === "enabled") x.checked = value;
@@ -109,11 +107,11 @@ for (const modern of [true, false])
       assert.equal(h.draft.dirty, false);
       assert.equal(h.button("Save visit settings").disabled, true);
       assert.equal(
-        h.primary.querySelector(".menagerie-resident-fallback"),
+        h.primary.querySelector(".menagerie-inventory"),
         null,
       );
       assert.equal(h.primary.querySelector("select"), null);
-      if (modern) assert.equal(h.selector, null);
+      assert.deepEqual(h.selectorUpdates, []);
       assert.equal(h.overflow.textContent, "");
       assert.equal(h.calls.length, 1);
       assert.equal(h.calls[0].method, "GET");

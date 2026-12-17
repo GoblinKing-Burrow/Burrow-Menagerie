@@ -11,6 +11,7 @@ import { ConfirmProvider } from "../../app/ConfirmDialog";
 import { UnsavedChangesProvider } from "../../app/UnsavedChanges";
 import { ModSettingsHost } from "./ModSettingsHost";
 import baseCss from "../../styles/base.css?raw";
+import foundationCss from "./settingsFoundation.css?raw";
 import settingsCss from "./settings.css?raw";
 import workspaceCss from "./settingsWorkspace.css?raw";
 import normalizedCss from "./normalizedWorkspace.css?raw";
@@ -56,6 +57,7 @@ function fixture(
   );
   style.textContent = (
     baseCss +
+    foundationCss +
     settingsCss +
     workspaceCss +
     normalizedCss + pickerCss
@@ -94,6 +96,7 @@ function fixture(
         models: [{ connectionId: "conn", model: "model", label: "Model" }],
       };
     else if (path === "/residents") body = { residents: people };
+    else if (path === "/owner-agents") body = { agents: [] };
     else if (path.endsWith("/reference-image")) body = { referenceImage: null };
     else if (path.endsWith("/dreams/configuration")) body = { configuration };
     else if (path.endsWith("/dreams/run")) body = { run: { id: "receipt" } };
@@ -133,9 +136,9 @@ it("uses actual normalized host styling for both surfaces and every view without
   await screen.findByRole("heading", { name: "Resident details" });
   const host = h.primary.querySelector(".mod-settings-mount");
   const classes = h.workspace.className;
-  await waitFor(() => expect(h.selector.querySelectorAll("[data-agent-id]")).toHaveLength(24));
+  await waitFor(() => expect(h.primary.querySelectorAll(".menagerie-resident-choice")).toHaveLength(24));
   expect(h.workspace.querySelector(".agent-toolbar")).toBeNull();
-  expect(h.workspace.querySelector(".menagerie-inventory")).toBeNull();
+  expect(h.selector.childElementCount).toBe(0);
   expect(h.primary.querySelectorAll(".operator-profile.agent-profile")).toHaveLength(2);
   expect(h.primary.querySelector(".menagerie-reference .agent-avatar-preview")).toBeTruthy();
   expect(h.overflow.textContent).toBe("");
@@ -178,7 +181,7 @@ it("uses actual normalized host styling for both surfaces and every view without
     fireEvent.click(within(h.nav).getByRole("button", { name: label }));
     await screen.findByRole("heading", { name: label === "Details" ? "Resident details" : label });
     await waitFor(() => check());
-    expect(host?.getAttribute("data-settings-layout")).toBe(label === "Profile documents" ? "document" : "form");
+    expect(host?.getAttribute("data-settings-layout")).toBe(label === "Profile documents" ? "document" : "form-wide");
   }
   fireEvent.click(within(h.nav).getByRole("button", { name: "Profile documents" }));
   await screen.findByRole("textbox", { name: "SOUL.md" });
@@ -330,25 +333,19 @@ it("themes Soul, Orientation and Dream prompt through native fields without rest
 });
 
 it.each(["Details", "Profile documents", "Dreams"])(
-  "keeps Add resident mounted and opens creation from %s",
+  "exposes Add resident and opens creation from %s",
   async (section) => {
     const h = fixture();
     fireEvent.click(
-      await within(h.selector).findByRole("button", { name: "Gerald" }),
+      await screen.findByRole("button", { name: "Gerald" }),
     );
     await screen.findByRole("heading", { name: "Resident details" });
-    const add = within(h.selector).getByRole("button", {
-      name: "Add resident",
-    });
     fireEvent.click(within(h.nav).getByRole("button", { name: section }));
     await screen.findByRole("heading", {
       name: section === "Details" ? "Resident details" : section,
     });
-    await waitFor(() =>
-      expect(
-        within(h.selector).getByRole("button", { name: "Add resident" }),
-      ).toBe(add),
-    );
+    const inventory = screen.getByRole("complementary", { name: "Residents" });
+    const add = within(inventory).getByRole("button", { name: "Add resident" });
     fireEvent.click(add);
     await screen.findByRole("textbox", { name: "Resident ID" });
     expect(
@@ -368,7 +365,7 @@ it.each(["Profile documents", "Dreams"])(
   async (section) => {
     const h = fixture();
     fireEvent.click(
-      await within(h.selector).findByRole("button", { name: "Gerald" }),
+      await screen.findByRole("button", { name: "Gerald" }),
     );
     await screen.findByRole("heading", { name: "Resident details" });
     fireEvent.click(within(h.nav).getByRole("button", { name: section }));
@@ -379,22 +376,22 @@ it.each(["Profile documents", "Dreams"])(
     });
     fireEvent.input(editor, { target: { value: "Unfinished" } });
     fireEvent.click(
-      within(h.selector).getByRole("button", { name: "Add resident" }),
+      within(screen.getByRole("complementary", { name: "Residents" })).getByRole("button", { name: "Add resident" }),
     );
     await screen.findByRole("alertdialog");
     fireEvent.click(screen.getByRole("button", { name: "Stay" }));
     expect(editor).toHaveProperty("value", "Unfinished");
     expect(
-      h.selector
+      h.primary
         .querySelector('[aria-pressed="true"]')
-        ?.getAttribute("data-agent-id"),
+        ?.getAttribute("data-resident-id"),
     ).toBe("resident-0");
     fireEvent.click(
-      within(h.selector).getByRole("button", { name: "Add resident" }),
+      within(screen.getByRole("complementary", { name: "Residents" })).getByRole("button", { name: "Add resident" }),
     );
     await screen.findByRole("alertdialog");
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     await screen.findByRole("textbox", { name: "Resident ID" });
-    expect(h.selector.querySelector('[aria-pressed="true"]')).toBeNull();
+    expect(h.primary.querySelector('.menagerie-resident-choice[aria-pressed="true"]')).toBeNull();
   },
 );

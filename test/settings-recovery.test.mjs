@@ -21,7 +21,6 @@ function fixture(override) {
     replaceChildren: (...nodes) => node.replaceChildren(...nodes),
     clear: () => node.replaceChildren(),
   });
-  let selector;
   const calls = [];
   const cleanup = mountSettings({
     section: "details",
@@ -31,9 +30,6 @@ function fixture(override) {
     confirm: async () => true,
     navigate: (fn) => fn(),
     setDraft: () => {},
-    setEntitySelector: (value) => {
-      selector = value;
-    },
     api: async (path, init) => {
       calls.push([path, init]);
       const result = override?.(path, init);
@@ -53,9 +49,6 @@ function fixture(override) {
     root,
     calls,
     cleanup,
-    get selector() {
-      return selector;
-    },
   };
 }
 const button = (root, text) =>
@@ -75,7 +68,7 @@ for (const retryThrough of ["selector", "retry button"]) {
     });
     try {
       await tick();
-      h.selector.onSelect("second");
+      button(h.root, "second").click();
       await tick();
       assert.equal(attempts, 1);
       assert.ok(button(h.root, "Retry loading resident"));
@@ -83,7 +76,7 @@ for (const retryThrough of ["selector", "retry button"]) {
         h.root.querySelector('input[aria-label="Displayed name"]'),
         null,
       );
-      if (retryThrough === "selector") h.selector.onSelect("second");
+      if (retryThrough === "selector") button(h.root, "second").click();
       else button(h.root, "Retry loading resident").click();
       await tick();
       assert.equal(attempts, 2);
@@ -91,7 +84,7 @@ for (const retryThrough of ["selector", "retry button"]) {
         h.root.querySelector('input[aria-label="Displayed name"]').value,
         "second",
       );
-      assert.equal(h.selector.selectedId, "second");
+      assert.equal(button(h.root, "second").getAttribute("aria-pressed"), "true");
       assert.equal(button(h.root, "Retry loading resident"), undefined);
     } finally {
       h.cleanup();

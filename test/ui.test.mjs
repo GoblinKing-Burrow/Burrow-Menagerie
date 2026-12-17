@@ -812,7 +812,7 @@ test("avatar reuses host optimization, saves only avatar, preserves drafts, upda
   );
   assert.equal(
     root
-      .querySelector('.menagerie-resident-fallback button[aria-label="Gerald"]')
+      .querySelector('.menagerie-inventory button[aria-label="Gerald"]')
       .getAttribute("aria-pressed"),
     "true",
   );
@@ -1133,7 +1133,7 @@ test("real sections replace inner pseudo-tabs, preserve resident on remount and 
   assert.equal(
     root
       .querySelector(
-        '.menagerie-resident-fallback button[aria-label="New name"]',
+        '.menagerie-inventory button[aria-label="New name"]',
       )
       .getAttribute("aria-pressed"),
     "true",
@@ -1192,7 +1192,7 @@ test("document and resident choices stay put when host rejects navigation", asyn
   assert.equal(h.root.querySelector("textarea"), input);
   assert.equal(buttons[0].getAttribute("aria-pressed"), "true");
   const picker = h.root.querySelector(
-    '.menagerie-resident-fallback button[aria-label="Gerald"]',
+    '.menagerie-inventory button[aria-label="Gerald"]',
   );
   picker.click();
   assert.equal(picker.getAttribute("aria-pressed"), "true");

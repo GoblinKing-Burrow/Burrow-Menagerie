@@ -20,7 +20,7 @@ function fixture({
   const primary = document.querySelector("#primary"),
     overflow = document.querySelector("#overflow");
   const calls = [];
-  let draft, selector;
+  let draft;
   let resident = {
     agentId: "fixture",
     name: "Fixture resident",
@@ -43,9 +43,6 @@ function fixture({
     confirm: async () => true,
     setDraft: (value) => {
       draft = value;
-    },
-    setEntitySelector: (value) => {
-      selector = value;
     },
     api: async (path, init) => {
       calls.push({
@@ -92,9 +89,6 @@ function fixture({
     },
     get draft() {
       return draft;
-    },
-    get selector() {
-      return selector;
     },
     get writes() {
       return calls.filter((c) => ["POST", "PUT"].includes(c.method));
@@ -305,7 +299,7 @@ test("late directory completion cannot populate a switched or unmounted editor",
   });
   await tick();
   const oldOwner = h.owner;
-  h.selector.onAdd();
+  h.primary.querySelector(".menagerie-inventory button").click();
   await tick();
   assert.notEqual(h.owner, oldOwner);
   resolves[0]({ ok: true, agents });

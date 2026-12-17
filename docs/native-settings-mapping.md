@@ -1,18 +1,9 @@
-# Native Agents structure used by Menagerie
+# Menagerie Settings layout
 
-This correction follows the actual current Burrow-UI components, not a screenshot approximation.
+Native Agents keeps Global and the agent choices in a shared selector. SettingsPage switches the section rail between global and agent sections. The Mod host exposes a fixed section list and an optional entity selector. Its imperative API has no way to change the section rail when the entity selection changes.
 
-- `SettingsPage` places the native agent selector above the section sidebar and content workspace. The coordinated host change exposes that same row to extensions.
-- Native `AgentToolbar` and the extension host use the same extracted `SettingsEntitySelector`. Menagerie supplies residents and guarded selection callbacks through `ctx.setEntitySelector`. The selector retains the native horizontal buttons and overflow arrows; there is no dropdown or side inventory.
-- `AgentSettings` renders `AgentDetails` in the primary pane and optional minion settings in overflow. Menagerie uses the host's native `form` layout to keep its primary pane in the left half. It has no minion settings, so its right pane remains blank.
-- `AgentDetails` starts with `operator-profile agent-profile` containing `agent-avatar-preview` and `operator-profile-details`, with an `avatar-file-control`. Menagerie uses that hierarchy and the same native classes.
-- `AgentReferencePhoto` uses a second compact profile row with `agent-reference-preview`, `reference-photo-file-control`, readonly filename, Replace/Upload and Paste controls. Menagerie uses the same structure for its original reference image. It does not render a large image section below the form or in the right pane.
-- The displayed name uses native `operator-profile-actions agent-profile-actions`; Menagerie-only A2A, Forge and Show in Agents controls remain grouped with explicit spacing below it.
-- Profile documents retains the native document selector/editor layout. Resident selection remains in the shared header on every section, rather than becoming a document-section dropdown.
-- Menu section changes and resident selection continue through the host unsaved-change guard. Details, documents, Dreams and immediate image actions retain separate save scopes.
+Menagerie keeps Details, Profile documents, Dreams and Autonomous visits in the fixed rail. Autonomous visits is the global category and loads only the visit configuration. The resident categories use a scrollable vertical inventory modeled on Connections → Models, with Add resident in the inventory header. The current resident is marked and brought into view when returning to a resident category.
 
-Menagerie retains its explicit Save/Discard contract rather than adopting native AgentDetails' immediate field autosave. No new capability, minion option, engineering document, or backend route is introduced.
+Details and Dreams place the inventory beside the form when the workspace has room. Details retains the native compact avatar and reference photo rows. Profile documents keeps the resident inventory and the SOUL.md and ORIENTATION.md choices in the configuration pane. The host's document layout gives the Markdown editor its own pane and stacks the panes in narrow workspaces.
 
-## Validation boundaries
-
-Node/DOM tests check the shared header contract with 30 residents, compact native markup, blank right pane content, save isolation, dirty-navigation cancellation and async loading recovery. Coordinated Burrow-UI tests exercise the actual host/selector and native styles. DOM/CSS assertions are not browser pixel acceptance. A browser launch failure must be disclosed rather than treating these checks as screenshots.
+The host's unsaved-change guard covers resident, document and category navigation. Details, documents, Dreams and autonomous visits retain their own Save and Discard scopes. Image changes and Run Dream now retain their immediate actions.

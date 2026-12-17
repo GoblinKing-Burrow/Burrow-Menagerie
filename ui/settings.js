@@ -9,11 +9,17 @@ import {
   modelValue,
 } from "./shared.js";
 export const settingsSections = [
-  { id: "details", label: "Details", layout: "form" },
+  { id: "details", label: "Details", layout: "form-wide" },
   { id: "profile-documents", label: "Profile documents", layout: "document" },
-  { id: "dreams", label: "Dreams", layout: "form" },
+  { id: "dreams", label: "Dreams", layout: "form-wide" },
   { id: "autonomous-visits", label: "Autonomous visits", layout: "form" },
 ];
+function actionButton(text, onclick, variant = "secondary") {
+  const action = button(text, onclick);
+  action.className = `${variant} settings-action`;
+  return action;
+}
+
 // Selection belongs to this browser document, not a mount. Host section changes
 // remount imperative modules; never persist draft content or leak across windows.
 const selections = new WeakMap();
@@ -78,17 +84,29 @@ export function mountSettings(ctx) {
     loadedResidentId = null,
     scopes = [],
     immediate = false;
-  const list = el("nav", {
-    className: "agent-toolbar menagerie-resident-fallback",
-    "aria-label": "Residents",
-  });
+  const list = el("div", { className: "menagerie-resident-list" });
+  const add = actionButton("Add resident", addResident);
+  add.disabled = true;
   const detail = el("div", { className: "menagerie-editor" });
-  body.className = "menagerie-workspace";
   body.append(detail);
-  // Current hosts render the same shared selector as native Agents above the
-  // section rail. The bounded inline row is only for older host installations.
-  if (!isVisits && typeof ctx.setEntitySelector !== "function")
-    root.prepend(list);
+  if (!isVisits) {
+    root.classList.add(
+      isDocuments ? "menagerie-document-navigation" : "menagerie-resident-workspace",
+    );
+    root.prepend(
+      el(
+        "aside",
+        { className: "menagerie-inventory", "aria-label": "Residents" },
+        el(
+          "header",
+          { className: "menagerie-inventory-heading" },
+          el("h3", { text: "Residents" }),
+          add,
+        ),
+        list,
+      ),
+    );
+  }
   if (!isDocuments && ctx.overflow) ctx.overflow.replaceChildren(surface());
   node.append(
     el("style", {
@@ -96,8 +114,33 @@ export function mountSettings(ctx) {
 .menagerie-editor{min-width:0}
 .menagerie-documents textarea{resize:vertical}
 .menagerie-document-editor{min-width:0}
-.menagerie-resident-fallback{display:flex;gap:8px;overflow-x:auto;flex-wrap:nowrap;margin-bottom:16px}
-.menagerie-resident-fallback button{flex:0 0 auto}
+.menagerie-resident-workspace{display:flex;flex-wrap:wrap;align-items:start;gap:var(--settings-pane-gap,20px);container-type:inline-size}
+.menagerie-resident-workspace > :is(.menagerie,.menagerie-inventory){flex:1 0 100%;min-width:0}
+.menagerie-inventory{display:grid;align-content:start;justify-items:start;gap:8px;min-width:0}
+.menagerie-inventory-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;width:100%}
+.menagerie-inventory h3{margin:0}
+.menagerie-resident-list{display:grid;align-content:start;gap:4px;width:100%;max-height:clamp(10rem,45vh,25rem);overflow:auto;padding:3px;box-sizing:border-box}
+.menagerie-resident-list button{text-align:left;white-space:normal;overflow-wrap:anywhere}
+.menagerie-document-navigation > .menagerie{margin-top:16px}
+.menagerie-document-navigation .menagerie-resident-list{max-height:clamp(7rem,24vh,15rem)}
+@container (min-width:540px){
+  .menagerie-resident-workspace > .menagerie-inventory{flex:0 0 clamp(10rem,21cqi,14rem);padding-right:12px;border-right:1px solid var(--line-soft)}
+  .menagerie-resident-workspace > .menagerie{flex:1 1 0}
+  .menagerie-resident-workspace .menagerie-editor{max-width:55rem}
+}
+@container settings-workspace (max-width:639px){
+  .settings-content-standard.menagerie-document-navigation{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .menagerie-document-navigation > .setting-section.menagerie{margin-top:0}
+  .menagerie-document-navigation .menagerie-resident-list{max-height:7rem}
+  .menagerie-document-navigation .menagerie .profile-document-selector{display:grid}
+}
+.settings-content-standard :is(.menagerie,.menagerie-inventory,.menagerie-document-editor) button:is(.secondary.settings-action,.danger.settings-action,.menagerie-resident-choice,.menagerie-document-choice){
+  border:1px solid var(--line);border-radius:6px;background:var(--panel-2);padding:6px 10px
+}
+.settings-content-standard :is(.menagerie,.menagerie-inventory,.menagerie-document-editor) button:is(.secondary.settings-action,.danger.settings-action,.menagerie-resident-choice,.menagerie-document-choice):is(:hover,:focus-visible,[aria-pressed="true"]){
+  border-color:var(--accent)
+}
+.settings-content-standard :is(.menagerie,.menagerie-inventory,.menagerie-document-editor) button[aria-pressed="true"]{background:var(--surface-input);font-weight:600}
 .menagerie-capabilities{display:flex;flex-wrap:wrap;gap:12px 24px;margin:16px 0}
 .menagerie-capabilities .settings-checkbox-row{display:flex;gap:8px;align-items:center}
 .menagerie .menagerie-avatar input.avatar-file-input{width:1px;min-height:0;padding:0}
@@ -130,7 +173,7 @@ export function mountSettings(ctx) {
       save = el("button", {
         type: "submit",
         text: typeof label === "function" ? label() : label,
-        className: "primary",
+        className: "primary settings-action",
       });
     const state = {
       busy: false,
@@ -219,32 +262,31 @@ export function mountSettings(ctx) {
     update();
     return state;
   }
-  async function loadList() {
-    const r = await s.request("/residents");
-    if (s.signal.aborted) return;
-    const items = r.residents.map((resident) => ({
-      id: resident.agentId,
-      label: resident.name,
+  function updateListSelection() {
+    for (const choice of list.children) {
+      const selected = choice.dataset.residentId === selectedId;
+      choice.setAttribute("aria-pressed", String(selected));
+      if (selected) {
+        const row = choice.getBoundingClientRect();
+        const viewport = list.getBoundingClientRect();
+        if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom + 3;
+        if (row.top < viewport.top) list.scrollTop -= viewport.top - row.top + 3;
+      }
+    }
+  }
+  function renderList(residents) {
+    list.replaceChildren(...residents.map((resident) => {
+      const choice = button(resident.name, () => choose(resident.agentId));
+      choice.className = "menagerie-resident-choice";
+      choice.dataset.residentId = resident.agentId;
+      choice.setAttribute("aria-label", resident.name);
+      return choice;
     }));
-    if (typeof ctx.setEntitySelector === "function") {
-      ctx.setEntitySelector({
-        label: "Residents",
-        items,
-        selectedId,
-        addLabel: "Add resident",
-        onAdd: addResident,
-        onSelect: choose,
-      });
-      return;
-    }
-    list.replaceChildren();
-    list.append(button("Add resident", addResident));
-    for (const item of items) {
-      const choice = button(item.label, () => choose(item.id));
-      choice.setAttribute("aria-label", item.label);
-      choice.setAttribute("aria-pressed", String(item.id === selectedId));
-      list.append(choice);
-    }
+    updateListSelection();
+  }
+  async function loadList() {
+    const { residents } = await s.request("/residents");
+    renderList(residents);
   }
 
   function addResident() {
@@ -263,6 +305,7 @@ export function mountSettings(ctx) {
   async function edit(id = "", adding = false) {
     const v = ++revision;
     selectedId = id;
+    updateListSelection();
     loadedResidentId = null;
     selection.residentId = id;
     scopes = [];
@@ -275,7 +318,7 @@ export function mountSettings(ctx) {
     } catch (error) {
       if (alive(v))
         detail.replaceChildren(
-          button("Retry loading resident", () => s.run(() => edit(id))),
+          actionButton("Retry loading resident", () => s.run(() => edit(id))),
         );
       throw error;
     }
@@ -293,7 +336,6 @@ export function mountSettings(ctx) {
             : "New resident";
     if (isDocuments && !adding) {
       await profileDocuments(id, data.resident, v);
-      await loadList();
       return;
     }
     if (section === "dreams" && !adding) {
@@ -305,7 +347,6 @@ export function mountSettings(ctx) {
             text: "Choose a resident, or add one in Details, before configuring Dreams.",
           }),
         );
-      await loadList();
       return;
     }
     // Reuse native themed textarea fields; normalized surfaces alone only
@@ -343,7 +384,7 @@ export function mountSettings(ctx) {
       ownerAgents = [];
     const owner = el("select", { "aria-label": "Owner", disabled: true }),
       ownerStatus = el("p", { className: "settings-status", role: "status" }),
-      retryOwner = button("Retry loading owners", loadOwners);
+      retryOwner = actionButton("Retry loading owners", loadOwners);
     retryOwner.hidden = true;
     function showOwners(value = owner.value) {
       owner.replaceChildren(
@@ -558,6 +599,7 @@ export function mountSettings(ctx) {
         status.textContent = `${name} deleted.`;
         try {
           await edit("", true);
+          await loadList();
           if (!s.signal.aborted) await ctx.refreshAgents?.();
         } catch (error) {
           if (!s.signal.aborted) status.textContent = `${name} deleted, but refresh failed: ${error.message}`;
@@ -576,7 +618,6 @@ export function mountSettings(ctx) {
         el("p", { text: "Save the resident before adding a reference image." }),
       );
     }
-    await loadList();
   }
   async function profileDocuments(id, resident, v) {
     const editor = surface();
@@ -631,7 +672,9 @@ export function mountSettings(ctx) {
     function show() {
       title.textContent = labels[selection.document];
       for (const key in buttons) {
-        buttons[key].className = key === selection.document ? "active" : "";
+        buttons[key].className = key === selection.document
+          ? "menagerie-document-choice active"
+          : "menagerie-document-choice";
         buttons[key].setAttribute(
           "aria-pressed",
           String(key === selection.document),
@@ -704,8 +747,8 @@ export function mountSettings(ctx) {
       choose,
       upload,
     );
-    choose.className = "secondary";
-    remove.className = "avatar-remove";
+    choose.className = "secondary settings-action";
+    remove.className = "avatar-remove secondary settings-action";
     parent.append(
       el(
         "div",
@@ -921,8 +964,8 @@ export function mountSettings(ctx) {
       }),
     );
     const choose = button("Upload", () => upload.click());
-    choose.className = paste.className = "secondary";
-    remove.className = "avatar-remove";
+    choose.className = paste.className = "secondary settings-action";
+    remove.className = "avatar-remove secondary settings-action";
     control.append(choose, paste);
     details.append(remove);
     panel.tabIndex = 0;
@@ -935,7 +978,7 @@ export function mountSettings(ctx) {
         run(() => put(file));
       }
     });
-    const retry = button("Retry loading reference photo", () => load());
+    const retry = actionButton("Retry loading reference photo", () => load());
     retry.hidden = true;
     panel.append(retry);
     function lock() {
@@ -1100,7 +1143,6 @@ export function mountSettings(ctx) {
     status.textContent = "Loading visit settings…";
     status.setAttribute("role", "status");
     detail.replaceChildren();
-    ctx.setEntitySelector?.(null);
     let settings;
     try {
       const result = await s.request("/social-visits/settings");
@@ -1116,7 +1158,7 @@ export function mountSettings(ctx) {
     } catch (error) {
       if (alive(v))
         detail.append(
-          button("Retry loading visit settings", () => s.run(autonomousVisits)),
+          actionButton("Retry loading visit settings", () => s.run(autonomousVisits)),
         );
       throw error;
     }
@@ -1190,19 +1232,20 @@ export function mountSettings(ctx) {
       models = r.models;
       const residents = await s.request("/residents");
       if (s.signal.aborted) return;
+      renderList(residents.residents);
+      add.disabled = false;
       const id = residents.residents.some(
         (a) => a.agentId === selection.residentId,
       )
         ? selection.residentId
         : "";
+      status.textContent = "";
       await edit(id);
-      if (!s.signal.aborted) status.textContent = "";
     });
   const unmount = () => {
     revision++;
     s.dispose();
     ctx.setDraft(null);
-    ctx.setEntitySelector?.(null);
     ctx.primary.clear();
     ctx.overflow?.clear();
   };

@@ -1,3 +1,4 @@
+import { observe } from './telemetry.mjs';
 import { turnMemory, memoryOf } from './memory.mjs';
 import { createRoomPrompts } from './rooms.mjs';
 import { createResidentContinuity } from './continuity.mjs';
@@ -152,14 +153,14 @@ export async function activate(context) {
   if (context?.id !== MOD_ID || ['list', 'create', 'read', 'update'].some(key => typeof context.agents?.owned?.[key] !== 'function') ||
       typeof context.agents?.context?.register !== 'function' || typeof context.agents?.context?.registerShared !== 'function') fail('menagerie_native_contract_unavailable', 503);
   const world = createWorldStore({ settings: context.settings });
-  await world.load();
+  await observe(context, 'recover', async () => world.load());
   let continuity;
   let tail = Promise.resolve();
   const serial = work => { const result = tail.then(work, work); tail = result.catch(() => {}); return result; };
   let adapterTail = Promise.resolve();
   const withAdapter = work => { const result = adapterTail.then(work, work); adapterTail = result.catch(() => {}); return result; };
   const adapterState = async () => validateAdapter(copy(await context.settings.get(ADAPTER_SETTING_KEY, null) ?? initialAdapter()));
-  const saveAdapter = value => context.settings.set(ADAPTER_SETTING_KEY, copy(value));
+  const saveAdapter = value => observe(context, 'persist', async () => context.settings.set(ADAPTER_SETTING_KEY, copy(value)));
   const owned = context.agents.owned;
   const cleanupDeletedAgent = async event => {
     if (!event || typeof event.agentId !== 'string' || !event.agentId ||
@@ -205,10 +206,10 @@ export async function activate(context) {
   for (const resident of await world.listResidents()) if (nativeIds.has(resident.agentId)) {
     const agent = await owned.read(resident.agentId);
     const tags = agent.modAgent?.participantTags ?? [];
-    if (!tags.includes('menagerie')) await owned.update(resident.agentId, { participantTags: [...tags, 'menagerie'] });
+    if (!tags.includes('menagerie')) await observe(context, 'persist', async () => owned.update(resident.agentId, { participantTags: [...tags, 'menagerie'] }));
   }
   continuity = createResidentContinuity(context, { residents: () => world.listResidents() });
-  await continuity.refresh();
+  await observe(context, 'sync', async () => continuity.refresh());
   context.agents.context.registerShared(async ({ agentId, participants, outgoingRecipientIds } = {}, { signal } = {}) => {
     checkCancelled(signal);
     const addressedIds = new Set((Array.isArray(participants) ? participants : []).filter(participant => Array.isArray(participant?.tags) && participant.tags.includes('menagerie')).map(participant => participant.agentId));
@@ -320,7 +321,7 @@ export async function activate(context) {
     if (intent.phase === 'collision') fail('resident_identity_conflict', 409);
     if (intent.phase === 'complete') {
       const current = await requireResident(input.id);
-      await continuity.refresh();
+      await observe(context, 'sync', async () => continuity.refresh());
       await syncRoomPrompts();
       return { ok: true, resident: { ...residentProfile(current.resident), ...publicNative(current.agent) }, replayed: true };
     }
@@ -330,7 +331,7 @@ export async function activate(context) {
       if (intent.phase === 'native') fail('resident_native_identity_unavailable', 503);
       await validateSelection(input.modelConnectionId, input.model);
       intent.phase = 'attempting'; await saveAdapter(state);
-      try { agent = verifyOwned(await owned.create({ ...nativeInput(input), participantTags: ['menagerie'], enabled: true }), input.id); }
+      try { agent = verifyOwned(await observe(context, 'persist', async () => owned.create({ ...nativeInput(input), participantTags: ['menagerie'], enabled: true })), input.id); }
       catch (error) {
         if ((error?.code || error?.message) === 'agent_id_exists') {
           intent.phase = 'collision'; await saveAdapter(state);
@@ -352,7 +353,7 @@ export async function activate(context) {
       orientation: input.orientation, ...(Object.hasOwn(input, 'ownerAgentId') ? { ownerAgentId: input.ownerAgentId } : {}), operationKey: `create:${input.id}` });
     intent.phase = 'complete'; await saveAdapter(state);
     const current = await requireResident(input.id);
-    await continuity.refresh();
+    await observe(context, 'sync', async () => continuity.refresh());
     await syncRoomPrompts();
     return { ok: true, resident: { ...residentProfile(current.resident), ...publicNative(current.agent) }, replayed: false };
     });
@@ -364,11 +365,11 @@ export async function activate(context) {
     if (native.capabilities) native.capabilities = { ...current.modAgent.capabilities, ...native.capabilities };
     if (native.visibility) native.visibility = { ...current.modAgent.visibility, ...native.visibility };
     if (input.modelConnectionId !== undefined) await validateSelection(input.modelConnectionId, input.model);
-    if (Object.keys(native).length) verifyOwned(await owned.update(agentId, native), agentId);
+    if (Object.keys(native).length) verifyOwned(await observe(context, 'persist', async () => owned.update(agentId, native)), agentId);
     const values = Object.fromEntries(['name', 'soul', 'orientation', 'ownerAgentId'].filter(key => Object.hasOwn(input, key)).map(key => [key, input[key]]));
     if (Object.keys(values).length) await world.updateResident({ agentId, ...values, operationKey: `update:${randomUUID()}` });
     const currentValue = await requireResident(agentId);
-    await continuity.refresh();
+    await observe(context, 'sync', async () => continuity.refresh());
     await syncRoomPrompts();
     return { ok: true, resident: { ...residentProfile(currentValue.resident), ...publicNative(currentValue.agent) } };
   }
@@ -426,7 +427,7 @@ export async function activate(context) {
       // scoped Core API rejects a foreign identity that replaced this ID.
       if (await world.deletionPhase(value) !== 'pending') fail('resident_deletion_not_pending', 409);
       try {
-        const result = await owned.remove(value);
+        const result = await observe(context, 'persist', async () => owned.remove(value));
         if (result?.agentId !== value || typeof result.removed !== 'boolean') fail('resident_removal_unconfirmed', 503);
       } catch (error) {
         if ((error?.code || error?.message) === 'agent_has_active_work') await world.releaseResidentDeletion(value);
@@ -439,7 +440,7 @@ export async function activate(context) {
       await saveAdapter(state);
     });
     if (await world.deletionPhase(value) === 'pending') await world.finishResidentDeletion(value);
-    await continuity.refresh();
+    await observe(context, 'sync', async () => continuity.refresh());
     return phase === 'pending';
   }
   // Recovery is limited to committed operator intents. A failure for one ID
@@ -490,7 +491,7 @@ export async function activate(context) {
     object(request.body, ['avatar'], ['avatar']);
     const { avatar } = request.body;
     if (typeof avatar !== 'string' || avatar.length > 512_000 || (avatar && !avatar.startsWith('data:image/'))) fail('invalid_avatar');
-    const agent = verifyOwned(await owned.update(value, { avatar }), value);
+    const agent = verifyOwned(await observe(context, 'persist', async () => owned.update(value, { avatar })), value);
     return ok({ resident: publicNative(agent) });
   }, true);
   add('get', '/owner-agents', async () => ok({ agents: await ownerAgents() }));
@@ -606,7 +607,7 @@ export async function activate(context) {
     text(body.sessionId, 'session_id', 128); text(body.message, 'message', 100000); text(body.idempotencyKey, 'idempotency_key', 256);
     if (body.sessionId !== body.sessionId.trim() || body.idempotencyKey !== body.idempotencyKey.trim()) fail('invalid_chat_identity');
     if (body.sessionId.startsWith('menagerie-dream-')) fail('reserved_dream_session', 409);
-    const result = await context.agents.turns.submit({ agentId: value, ...body });
+    const result = await observe(context, 'dispatch', async () => context.agents.turns.submit({ agentId: value, ...body }));
     if (!result?.turn?.id || result.turn.agentId !== value) fail('native_turn_unavailable', 503);
     return response(202, { ok: true, turn: result.turn, replayed: result.replayed === true });
   }, true);

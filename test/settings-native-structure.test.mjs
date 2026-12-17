@@ -3,11 +3,10 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { mountSettings, settingsSections } from "../ui/settings.js";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
-test("native selector owns all residents; compact details mirrors native profile rows without an inventory column", async () => {
+test("vertical inventory contains all residents beside compact native profile rows", async () => {
   const dom = new JSDOM('<div id="primary"></div><div id="overflow"></div>');
   globalThis.document = dom.window.document;
-  let selector,
-    draft,
+  let draft,
     allow = true;
   const people = Array.from({ length: 30 }, (_, i) => ({
     agentId: `r-${i}`,
@@ -34,7 +33,6 @@ test("native selector owns all residents; compact details mirrors native profile
       if (allow) fn();
     },
     setDraft: (value) => (draft = value),
-    setEntitySelector: (value) => (selector = value),
     optimizeAvatar: async () => "",
     api: async (path) =>
       path === "/models"
@@ -61,12 +59,13 @@ test("native selector owns all residents; compact details mirrors native profile
   };
   const cleanup = mountSettings(context);
   await tick();
-  assert.equal(selector.items.length, 30);
-  assert.equal(selector.selectedId, "r-0");
-  assert.equal(primary.querySelector(".menagerie-resident-fallback"), null);
+  const inventory = primary.querySelector('aside[aria-label="Residents"]');
+  const choices = inventory.querySelectorAll(".menagerie-resident-choice");
+  assert.equal(choices.length, 30);
+  assert.equal(choices[0].getAttribute("aria-pressed"), "true");
   assert.equal(primary.querySelector(".memory-connection-list"), null);
   assert.equal(overflow.textContent, "");
-  assert.equal(settingsSections.find((s) => s.id === "details").layout, "form");
+  assert.equal(settingsSections.find((s) => s.id === "details").layout, "form-wide");
   const rows = primary.querySelectorAll(".operator-profile.agent-profile");
   assert.equal(rows.length, 2);
   assert.ok(rows[0].querySelector(".agent-avatar-preview"));
@@ -84,17 +83,17 @@ test("native selector owns all residents; compact details mirrors native profile
   name.value = "Unfinished";
   name.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   allow = false;
-  selector.onSelect("r-29");
+  choices[29].click();
   await tick();
-  assert.equal(selector.selectedId, "r-0");
+  assert.equal(choices[0].getAttribute("aria-pressed"), "true");
   assert.equal(draft.dirty, true);
   draft.discard();
   allow = true;
-  selector.onSelect("r-29");
+  choices[29].click();
   await tick();
-  assert.equal(selector.selectedId, "r-29");
+  assert.equal(choices[29].getAttribute("aria-pressed"), "true");
   cleanup();
-  assert.equal(selector, null);
+  assert.equal(primary.textContent, "");
 });
 
 for (const section of ["details", "profile-documents", "dreams"]) {
@@ -107,8 +106,7 @@ for (const section of ["details", "profile-documents", "dreams"]) {
       replaceChildren: (...children) => node.replaceChildren(...children),
       clear: () => node.replaceChildren(),
     });
-    let selector,
-      allowed = false;
+    let allowed = false;
     const cleanup = mountSettings({
       section,
       selectedAgentId: "gerald",
@@ -119,9 +117,6 @@ for (const section of ["details", "profile-documents", "dreams"]) {
       },
       setDraft() {},
       confirm: async () => true,
-      setEntitySelector: (value) => {
-        selector = value;
-      },
       api: async (path) =>
         path === "/models"
           ? { ok: true, models: [] }
@@ -140,12 +135,13 @@ for (const section of ["details", "profile-documents", "dreams"]) {
                 },
     });
     await tick();
-    assert.equal(selector.addLabel, "Add resident");
-    selector.onAdd();
+    const add = primary.querySelector(".menagerie-inventory button");
+    assert.equal(add.textContent, "Add resident");
+    add.click();
     await tick();
     assert.equal(primary.querySelector('[aria-label="Resident ID"]'), null);
     allowed = true;
-    selector.onAdd();
+    add.click();
     await tick();
     assert.ok(primary.querySelector('[aria-label="Resident ID"]'));
     assert.equal(overflow.textContent, "");
