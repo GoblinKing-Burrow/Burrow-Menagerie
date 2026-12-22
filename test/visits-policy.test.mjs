@@ -168,7 +168,7 @@ test('decision reasons distinguish each eligibility gate; snapshots are immutabl
   f.setDirectory([]); f.feed.push(event(7)); await f.wake(); f.setDirectory([{ id: 'parent', enabled: true }]);
   f.setResidents([]); f.feed.push(event(8)); await f.wake();
   const result = await visits.diagnostics();
-  assert.deepEqual(result.decisions.map(d => d.reason), ['disabled', 'ineligible_origin', 'incomplete_run', 'short_run', 'invalid_completed_at', 'invalid_completed_at', 'owner_unavailable', 'no_available_companion']);
+  assert.deepEqual(result.decisions.map(d => d.reason), ['disabled', 'ineligible_origin', 'incomplete_run', 'accumulating_work', 'invalid_completed_at', 'invalid_completed_at', 'owner_unavailable', 'no_available_companion']);
   result.decisions[0].reason = 'tampered'; assert.equal((await visits.diagnostics()).decisions[0].reason, 'disabled');
 });
 
@@ -211,7 +211,7 @@ test('delegated A2A work qualifies at duration threshold and is replay-safe acro
   const f = fixture(), visits = f.create(); await visits.start(); await visits.save(enabled);
   f.feed.push(event(1, { source: 'a2a', origin: 'agent', peerAgentId: 'delegator', durationMs: 1_199_999 }));
   await f.wake(); assert.equal(f.requests.length, 0);
-  assert.equal((await visits.diagnostics()).decisions.at(-1).reason, 'short_run');
+  assert.equal((await visits.diagnostics()).decisions.at(-1).reason, 'accumulating_work');
   f.feed.push(event(2, { source: 'a2a', origin: 'agent', peerAgentId: 'delegator' }));
   await f.wake(); assert.equal(f.requests.length, 1);
   assert.equal((await visits.diagnostics()).decisions.at(-1).reason, 'selected');
@@ -358,12 +358,12 @@ test('completed group-chat sender/resident pairs cool in either direction withou
     f.feed.push(event(1, { agentId: reverse ? 'resident' : 'parent', peerAgentId: reverse ? 'parent' : 'resident', source: 'group-chat', origin: 'agent' }));
     await f.wake();
     assert.deepEqual(Object.values(f.data.get(VISITS_SETTING_KEY).cooldown), [time]);
-    assert.equal(f.requests.length, 0, 'group completions never qualify as work');
-    assert.equal((await visits.diagnostics()).decisions.at(-1).reason, 'ineligible_origin');
+    assert.equal(f.requests.length, 0, 'resident contact never qualifies as work');
+    assert.equal((await visits.diagnostics()).decisions.at(-1).reason, 'resident_contact');
   }
 });
 
-test('group-chat missing sender, unrelated sender, and failed contacts do not cool or trigger', async () => {
+test('group-chat missing sender, invalid provenance and failed contacts do not cool or trigger', async () => {
   const f = fixture(), visits = f.create(); await visits.start(); await visits.save(enabled);
   f.feed.push(event(1, { source: 'group-chat', origin: 'agent' }),
     event(2, { source: 'group-chat', origin: 'operator', peerAgentId: 'stranger' }),
@@ -426,4 +426,92 @@ test('binding and attempt persistence failures never dispatch, ambiguous attempt
     f.feed.push(event(1)); await v.wake(); assert.equal(f.requests.length, 0);
     assert.equal((await v.diagnostics()).pending[0].attempts, stage === 'committed-attempt' ? 1 : 0);
   }
+});
+
+const liveExample = { enabled: true, minRunMinutes: 20, chancePercent: 95, cooldownMinutes: 120 };
+test('short completed work adds across channels and reload, not across idle gaps or owners', async () => {
+  const f = fixture(); let visits = f.create();
+  f.setDirectory([{ id: 'parent', enabled: true }, { id: 'another', enabled: true }]);
+  f.setResidents([{ agentId: 'resident', ownerAgentId: 'parent', enabled: true, a2a: true },
+    { agentId: 'sibling', ownerAgentId: 'another', enabled: true, a2a: true }]);
+  await visits.start(); await visits.save(liveExample);
+  const sources = [
+    ['operator-chat', 'operator'], ['queue_next', 'operator'], ['task-board', 'operator'],
+    ['group-channel', 'operator'], ['group-chat', 'agent'], ['a2a', 'agent'],
+    ['scheduled', 'background'], ['workflow-event', 'background'],
+    ['mod/follow-through', 'background'], ['workflow-follow-through', 'background'],
+  ];
+  for (const [i, [source, origin]] of sources.entries()) {
+    f.feed.push(event(i + 1, { source, origin, peerAgentId: origin === 'agent' ? 'colleague' : null,
+      durationMs: 120_000, completedAt: new Date(time - (9 - i) * 3_600_000).toISOString() }));
+    if (i === 4) {
+      await f.wake(); assert.equal(f.requests.length, 0);
+      assert.equal((await visits.diagnostics()).decisions.at(-1).accumulatedWorkMs, 600_000);
+      visits.stop(); visits = f.create(); await visits.start(); await f.wake();
+    }
+  }
+  f.feed.push(event(11, { agentId: 'another', durationMs: 1_199_999 }));
+  await f.wake(); await f.wake();
+  const { decisions } = await visits.diagnostics();
+  assert.deepEqual(decisions.slice(0, 10).map(d => d.accumulatedWorkMs), sources.map((_, i) => (i + 1) * 120_000));
+  assert.deepEqual(decisions.filter(d => d.rollPercent != null).map(d => d.eventCursor), ['10']);
+  assert.deepEqual(f.requests.map(r => r.idempotencyKey), ['menagerie-visit:10:resident']);
+  assert.deepEqual(f.data.get(VISITS_SETTING_KEY).workMs, { another: 1_199_999 });
+  f.feed.push(event(12, { agentId: 'another', durationMs: 1 })); await f.wake();
+  assert.equal(f.requests.at(-1).idempotencyKey, 'menagerie-visit:12:sibling');
+});
+
+test('a lost draw consumes one work period; success cannot generate a burst of invitations', async () => {
+  const f = fixture(), v = f.create(); await v.start(); await v.save(liveExample);
+  f.setRandom(.95);
+  f.feed.push(event(1, { durationMs: 900_000 }), event(2, { durationMs: 300_000 })); await f.wake();
+  assert.equal((await v.diagnostics()).decisions.at(-1).reason, 'coin_lost');
+  f.setRandom(.949); f.feed.push(event(3, { durationMs: 1 })); await f.wake();
+  assert.equal(f.requests.length, 0);
+  f.feed.push(event(4, { durationMs: 3_600_000 })); await f.wake();
+  f.turns.get(f.requests[0].idempotencyKey).status = 'succeeded';
+  f.feed.push(event(5, { durationMs: 1 })); await f.wake();
+  assert.equal(f.requests.length, 1);
+  assert.equal((await v.diagnostics()).decisions.at(-1).accumulatedWorkMs, 1);
+});
+
+test('work during cooldown is retained until the next work completion at or after the boundary', async () => {
+  const f = fixture(), v = f.create(); await v.start(); await v.save(liveExample);
+  f.feed.push(event(1, { source: 'group-chat', origin: 'agent', peerAgentId: 'resident' }),
+    event(2, { durationMs: 480_000 }), event(3, { durationMs: 720_000 })); await f.wake();
+  assert.equal((await v.diagnostics()).decisions.at(-1).reason, 'recent_interaction');
+  f.setTime(time + 120 * 60_000); await f.wake(); assert.equal(f.requests.length, 0);
+  f.feed.push(event(4, { completedAt: new Date(time + 120 * 60_000 - 1).toISOString(), durationMs: 1 })); await f.wake();
+  assert.equal(f.requests.length, 0);
+  f.feed.push(event(5, { completedAt: new Date(time + 120 * 60_000).toISOString(), durationMs: 1 })); await f.wake();
+  assert.equal(f.requests.length, 1); assert.equal((await v.diagnostics()).decisions.at(-1).accumulatedWorkMs, 1_200_002);
+});
+
+test('visits cannot earn visits even with two companions, zero cooldown and partial work', async () => {
+  const f = fixture(), v = f.create(); await v.start(); await v.save({ ...liveExample, cooldownMinutes: 0 });
+  f.setResidents(['resident', 'sibling'].map(agentId => ({ agentId, ownerAgentId: 'parent', enabled: true, a2a: true })));
+  f.feed.push(event(1, { durationMs: 600_000 }));
+  for (const overrides of [
+    { source: 'mod/external', origin: 'mod' }, { source: 'a2a', origin: 'agent', peerAgentId: 'resident' },
+    { source: 'group-chat', origin: 'agent', peerAgentId: 'sibling' },
+    { source: 'group-chat', origin: 'agent', agentId: 'sibling', peerAgentId: 'parent' },
+    { outcome: 'failed' }, { outcome: 'cancelled' }, { durationMs: -1 }, { durationMs: 0.5 },
+    { source: 'internal', origin: 'background' }, { source: 'scheduled', origin: 'operator' },
+  ]) f.feed.push(event(f.feed.length + 1, overrides));
+  await f.wake(); assert.equal(f.requests.length, 0);
+  assert.deepEqual(f.data.get(VISITS_SETTING_KEY).workMs, { parent: 600_000 });
+  assert.equal(Object.keys(f.data.get(VISITS_SETTING_KEY).cooldown).length, 2);
+});
+
+test('progress survives ring eviction and pending work, but disable clears it and off-time earns nothing', async () => {
+  const f = fixture(), v = f.create(); await v.start(); await v.save(liveExample);
+  f.feed.push(event(1)); await f.wake();
+  f.feed.push(event(2, { durationMs: 900_000 }));
+  for (let i = 3; i < 205; i++) f.feed.push(event(i, { agentId: 'unassigned' }));
+  await f.wake(); v.stop(); const restarted = f.create(); await restarted.start();
+  assert.deepEqual(f.data.get(VISITS_SETTING_KEY).workMs, { parent: 900_000 });
+  await restarted.save({ ...liveExample, enabled: false }); f.feed.push(event(205)); await f.wake();
+  f.turns.get(f.requests[0].idempotencyKey).status = 'succeeded';
+  await restarted.save(liveExample); f.feed.push(event(206, { durationMs: 300_000 })); await f.wake();
+  assert.equal(f.requests.length, 1); assert.deepEqual(f.data.get(VISITS_SETTING_KEY).workMs, { parent: 300_000 });
 });

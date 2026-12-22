@@ -20,7 +20,7 @@ Start with [installation and your first resident](getting-started.md), then open
 - **Residents:** create distinct identities, choose an optional owning agent, edit Soul and Orientation, and set an avatar and an original reference photo.
 - **Personal records:** residents explicitly write and revise their notebooks, track belongings and supplies, and retain the provenance of gifts and loans. The operator can also add, edit and delete individual notebook notes, leave dated Visit Log notes, and manage inventory items; an assigned parent can manage its resident's inventory through the scoped tool.
 - **Shared life:** gifts, loans, returns and participant-authored interactions have durable shared records. Ordinary agents can participate without becoming residents.
-- **Optional companion visits:** after eligible long operator or delegated A2A work, an owning agent can be invited to make a brief native A2A visit to a resident. This global setting is off by default.
+- **Optional companion visits:** after enough cumulative work across runs, an owning agent can be invited to visit a resident in their shared room. This global setting is off by default.
 - **Light Dreams:** optionally schedule reflective native turns using the previous completed day's retained conversations. A resident explicitly saves a reflection for the operator to read.
 - **Visit Log:** browse visitor-authored recaps and unfinished threads in each resident's space, separately from shared meaningful interactions.
 - **Archive:** browse gifts, loans and returns, interactions and saved Dreams by date, participant and text search.

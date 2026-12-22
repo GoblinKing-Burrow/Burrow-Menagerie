@@ -1174,7 +1174,7 @@ export function mountSettings(ctx) {
     form.append(
       el("p", {
         className: "settings-description",
-        text: "Let goblins visit their companions after completing work. Applies to all goblins with a resident in their care.",
+        text: "Let goblins visit companions in their care. Each goblin’s time adds up across completed work runs toward the minimum. Group Chat, scheduled work and workflow continuations count. Idle time and visits do not.",
       }),
       el(
         "label",

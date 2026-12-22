@@ -8,7 +8,13 @@ const copy = value => structuredClone(value);
 const key = (a, b) => JSON.stringify([a, b].sort());
 const validCursor = value => value === null || (typeof value === 'string' && /^[1-9]\d*$/.test(value));
 const terminal = new Set(['succeeded', 'failed', 'cancelled', 'interrupted']);
-const sourceAllowed = new Set(['operator-chat', 'queue_next']);
+// Core reports execution time per admitted run, not time spent waiting between
+// runs. Keep the provenance check: a generic background wake isn't work.
+const workSources = new Map([
+  ['operator', new Set(['operator-chat', 'queue_next', 'chat', 'operator', 'task-board', 'group-channel'])],
+  ['agent', new Set(['a2a', 'group-chat'])],
+  ['background', new Set(['scheduled', 'workflow-event', 'workflow-follow-through', 'mod/follow-through'])],
+]);
 export function visitConfiguration(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).sort().join(',') !== Object.keys(DEFAULT_VISIT_CONFIGURATION).sort().join(',') ||
@@ -17,7 +23,7 @@ export function visitConfiguration(value) {
       value.chancePercent > 100) throw Object.assign(new Error('invalid_social_visits_settings'), { code: 'invalid_social_visits_settings', statusCode: 400 });
   return copy(value);
 }
-const initial = () => ({ version: 1, configuration: copy(DEFAULT_VISIT_CONFIGURATION), cursor: null, initialized: false, pending: [], cooldown: {}, decisions: [], historyStartCursor: null });
+const initial = () => ({ version: 1, configuration: copy(DEFAULT_VISIT_CONFIGURATION), cursor: null, initialized: false, pending: [], cooldown: {}, workMs: {}, decisions: [], historyStartCursor: null });
 function validate(state) {
   try {
     if (state.version !== 1 || typeof state.initialized !== 'boolean' || !validCursor(state.cursor) || !Array.isArray(state.pending) || state.pending.length > MAX_PENDING || !state.cooldown || typeof state.cooldown !== 'object' || Array.isArray(state.cooldown)) throw Error();
@@ -30,6 +36,12 @@ function validate(state) {
       if (!d || !validCursor(d.eventCursor) || !d.eventCursor || typeof d.reason !== 'string' || typeof d.status !== 'string' || !Number.isSafeInteger(d.decidedAt)) throw Error();
       visitConfiguration(d.configuration);
     }
+    // Start at the existing cursor on upgrade. Never reconstruct work from
+    // the bounded decision history or reroll an already processed event.
+    if (state.workMs === undefined) state.workMs = {};
+    if (!state.workMs || typeof state.workMs !== 'object' || Array.isArray(state.workMs)) throw Error();
+    for (const value of Object.values(state.workMs)) if (!Number.isSafeInteger(value) || value < 0) throw Error();
+    state.workMs = Object.assign(Object.create(null), state.workMs);
     if (Object.keys(state.cooldown).length > MAX_COOLDOWN_ENTRIES) throw Error();
     for (const value of Object.values(state.cooldown)) if (!Number.isSafeInteger(value) || value < 0) throw Error();
     for (const p of state.pending) if (!p || typeof p.owner !== 'string' || typeof p.resident !== 'string' || typeof p.eventCursor !== 'string' || !validCursor(p.eventCursor) || !Number.isSafeInteger(p.completedAt) || (p.expires !== undefined && !Number.isSafeInteger(p.expires)) || !Number.isSafeInteger(p.attempts) || p.attempts < 0 || p.attempts > 3 || (p.turnId !== null && typeof p.turnId !== 'string') || (p.sessionIdempotencyKey !== undefined && p.sessionIdempotencyKey !== `menagerie-visit-session:v1:${p.resident}` && p.sessionIdempotencyKey !== `menagerie-visit:${p.eventCursor}:${p.resident}`)) throw Error();
@@ -159,8 +171,9 @@ export function createSocialVisits(context, { residents, ownerAgents, now = () =
     }
   }
   async function decide(state, event) {
+    let all;
     if (['a2a', 'group-chat'].includes(event?.source) && event.peerAgentId && event.outcome === 'completed') {
-      const all = await residents();
+      all = await residents();
       const pair = all.find(r => r.agentId === event.agentId && r.ownerAgentId === event.peerAgentId) ||
         all.find(r => r.agentId === event.peerAgentId && r.ownerAgentId === event.agentId);
       const time = Date.parse(event.completedAt);
@@ -187,22 +200,39 @@ export function createSocialVisits(context, { residents, ownerAgents, now = () =
       if (state.decisions.length > MAX_DECISIONS) state.decisions.splice(0, state.decisions.length - MAX_DECISIONS);
     };
     if (!state.configuration.enabled) return record('disabled');
-    const workCompletion = (event.origin === 'operator' && sourceAllowed.has(event.source)) ||
-      (event.origin === 'agent' && event.source === 'a2a');
-    if (!workCompletion) return record('ineligible_origin');
+    if (!workSources.get(event.origin)?.has(event.source) ||
+        (event.source === 'group-chat' && !event.peerAgentId)) return record('ineligible_origin');
     if (event.outcome !== 'completed') return record('incomplete_run');
-    if (!Number.isSafeInteger(event.durationMs) || event.durationMs < state.configuration.minRunMinutes * 60_000) return record('short_run');
+    if (!Number.isSafeInteger(event.durationMs) || event.durationMs < 0) return record('invalid_duration');
     if (!Number.isFinite(completedAt) || completedAt > now()) return record('invalid_completed_at');
+    all ??= await residents();
+    // Resident dialogue is contact, not work, even with zero cooldown or
+    // another available companion. Never infer the nature of work from text.
+    if (all.some(r => r.agentId === event.agentId || r.agentId === event.peerAgentId)) return record('resident_contact');
+    const companions = all.filter(r => r.ownerAgentId === event.agentId && r.enabled && r.a2a);
+    if (!companions.length) {
+      delete state.workMs[event.agentId];
+      return record('no_available_companion');
+    }
+    const directory = await ownerAgents();
+    if (!directory.some(a => a.id === event.agentId && a.enabled)) {
+      delete state.workMs[event.agentId];
+      return record('owner_unavailable');
+    }
+    // The feed cursor, progress, decision and optional reservation commit
+    // together. Cooldown and outstanding reservations defer a draw, not credit.
+    const total = (state.workMs[event.agentId] ?? 0) + event.durationMs;
+    state.workMs[event.agentId] = decision.accumulatedWorkMs = total;
+    if (total < state.configuration.minRunMinutes * 60_000) return record('accumulating_work');
     if (state.pending.length >= MAX_PENDING) return record('pending_capacity');
     if (state.pending.some(p => p.owner === event.agentId)) return record('owner_reserved');
-    const [directory, all] = await Promise.all([ownerAgents(), residents()]);
-    if (!directory.some(a => a.id === event.agentId && a.enabled)) return record('owner_unavailable');
-    const companions = all.filter(r => r.ownerAgentId === event.agentId && r.enabled && r.a2a);
-    if (!companions.length) return record('no_available_companion');
     const unreserved = companions.filter(r => !state.pending.some(p => p.resident === r.agentId));
     if (!unreserved.length) return record('resident_reserved');
     const eligible = unreserved.filter(r => (state.cooldown[key(event.agentId, r.agentId)] ?? -1) <= completedAt - state.configuration.cooldownMinutes * 60_000);
     if (!eligible.length) return record('recent_interaction');
+    // A minimum, not a queue of tickets: one draw per work period, win or
+    // lose. A long run can't create a burst or reroll on each subsequent turn.
+    delete state.workMs[event.agentId];
     const rollPercent = random() * 100;
     if (rollPercent >= state.configuration.chancePercent) return record('coin_lost', { rollPercent, eligibleCount: eligible.length });
     const resident = eligible[Math.min(eligible.length - 1, Math.floor(random() * eligible.length))];
@@ -248,6 +278,7 @@ export function createSocialVisits(context, { residents, ownerAgents, now = () =
       const configuration = visitConfiguration(value), state = await read();
       state.configuration = configuration;
       if (!configuration.enabled) {
+        state.workMs = {};
         for (const p of [...state.pending]) if (p.turnId === null && p.attempts === 0) await retire(state, p, 'disabled');
       }
       await save(state);

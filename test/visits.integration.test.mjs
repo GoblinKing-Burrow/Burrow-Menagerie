@@ -8,7 +8,7 @@ const available = await nativeBackendAvailability();
 const skip = !available.available ? available.reason : !process.env.BURROW_POSTGRES_TEST_URL
   ? `Requires owned disposable PostgreSQL: from ${backendRoot}, BURROW_TEST_DISPOSABLE_POSTGRES=1 npm run test:files -- ${targetRoot}/test/visits.integration.test.mjs` : false;
 
-test('native assignment setup, delayed visits and added resident share one persistent room; real group completion drives cooldown', { skip, timeout: 120000 }, async t => {
+test('native assignment setup, cumulative and delayed visits and added resident share one persistent room; real group completion drives cooldown', { skip, timeout: 120000 }, async t => {
   const setupMarker = 'Set up your Menagerie room';
   const visitMarker = 'visit with your Menagerie companion';
   const roomName = 'Menagerie - Visit parent';
@@ -75,12 +75,13 @@ test('native assignment setup, delayed visits and added resident share one persi
   const initialRoom = await listRoom();
   assert.equal(initialRoom.name, roomName);
   assert.deepEqual(initialRoom.participantAgentIds.slice().sort(), [owner.id, 'visit-resident'].sort());
-  const config = { enabled: true, minRunMinutes: 10, chancePercent: 100, cooldownMinutes: 0 };
+  const config = { enabled: true, minRunMinutes: 20, chancePercent: 100, cooldownMinutes: 0 };
   assert.equal((await h.api('/social-visits/settings', { method: 'PUT', body: config })).status, 200);
   assert.equal((await h.api('/social-visits/decisions', { denyAuth: true })).status, 401);
-  const recordWork = async (runId, completedAt) => (await h.stores.agentRuns.record({ agentId: owner.id, sessionId: 'operator', runId,
-    source: 'operator-chat', origin: 'operator', startedAt: new Date(Date.parse(completedAt) - 120 * 60_000).toISOString(),
-    completedAt, durationMs: 120 * 60_000, outcome: 'completed' })).event;
+  const recordWork = async (runId, completedAt, minutes = 120, source = 'operator-chat', origin = 'operator', peerAgentId = null) =>
+    (await h.stores.agentRuns.record({ agentId: owner.id, sessionId: `work-${source}`, runId, source, origin, peerAgentId,
+      startedAt: new Date(Date.parse(completedAt) - minutes * 60_000).toISOString(),
+      completedAt, durationMs: minutes * 60_000, outcome: 'completed' })).event;
   const settleVisit = async (event, contactCount) => {
     const selected = await until(async () => {
       const decision = (await h.api('/social-visits/decisions')).body.decisions.find(d => d.eventCursor === event.cursor);
@@ -102,9 +103,21 @@ test('native assignment setup, delayed visits and added resident share one persi
     return { selected, contact, settled };
   };
   await h.unload();
-  const delayed = await recordWork('delayed-long-work', new Date(Date.now() - 55 * 60_000).toISOString());
+  const past = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
+  await recordWork('scheduled-work', past(150), 6, 'scheduled', 'background');
+  const groupWork = await recordWork('group-work', past(130), 5, 'group-chat', 'agent', 'colleague');
+  await h.reload();
+  const progress = (await h.mod.store.get(VISITS_SETTING_KEY)).workMs;
+  assert.equal(progress[owner.id], 11 * 60_000);
+  assert.equal((await h.api('/social-visits/decisions')).body.pending.length, 0);
+  await h.unload();
+  await recordWork('peer-work', past(90), 4, 'a2a', 'agent', 'colleague');
+  const delayed = await recordWork('continued-work', past(55), 5, 'workflow-follow-through', 'background');
   await h.reload();
   const first = await settleVisit(delayed, 1);
+  assert.equal(first.selected.accumulatedWorkMs, 20 * 60_000);
+  assert.equal(first.selected.durationMs, 5 * 60_000);
+  assert.equal((await h.mod.store.get(VISITS_SETTING_KEY)).workMs[owner.id], undefined);
   const secondEvent = await recordWork('subsequent-long-work', new Date().toISOString());
   await h.reload(); // Direct retained-feed fixture writes do not emit a runtime completion notification.
   const second = await settleVisit(secondEvent, 2);
@@ -128,7 +141,7 @@ test('native assignment setup, delayed visits and added resident share one persi
   const setupsBefore = h.requests.filter(r => currentTask(r.body).includes(setupMarker)).length;
   await h.reload();
   assert.equal(h.requests.filter(r => currentTask(r.body).includes(setupMarker)).length, setupsBefore, 'Restart must not replay accepted setup');
-  assert.equal((await h.stores.agentRuns.list()).events.filter(e => e.source === 'group-chat').length, 2, 'Adding membership must not start contact');
+  assert.equal((await h.stores.agentRuns.list()).events.filter(e => e.source === 'group-chat' && e.cursor !== groupWork.cursor).length, 2, 'Adding membership must not start contact');
   const inspection = await h.run(owner.id, 'INSPECT_MENAGERIE_ROOM');
   assert.equal(inspection.ok, true, JSON.stringify(inspection));
   const history = h.receipt('INSPECT_MENAGERIE_ROOM', 'inspect-history');

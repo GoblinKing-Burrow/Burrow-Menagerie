@@ -101,6 +101,11 @@ for (const modern of [true, false])
         settingsSections.find((s) => s.id === "autonomous-visits").layout,
         "form",
       );
+
+      const description = h.primary.querySelector("form .settings-description").textContent;
+      assert.match(description, /Each goblin’s time adds up across completed work runs toward the minimum/);
+      assert.match(description, /Group Chat, scheduled work and workflow continuations count/);
+      assert.match(description, /Idle time and visits do not/);
       assert.equal(h.input("enabled").checked, false);
       for (const key of ["minRunMinutes", "chancePercent", "cooldownMinutes"])
         assert.equal(h.input(key).value, String(defaults[key]));
