@@ -15,8 +15,9 @@ function fixture() {
     agents: { sessions: { async create({ agentId }) { return { agentId, sessionId: `session:${agentId}` }; } }, turns: {
       async submit(input) {
         requests.push(structuredClone(input));
-        const key = `${input.agentId}:${input.idempotencyKey}`;
+        const key = input.idempotencyKey;
         const previous = turns.get(key);
+        if (previous && previous.agentId !== input.agentId) throw Error('mod_external_turn_idempotency_conflict');
         if (previous) assert.deepEqual(previous.input, input);
         else turns.set(key, { input: structuredClone(input), id: `turn-${turns.size}`, agentId: input.agentId, status: 'queued' });
         if (uncertain) { uncertain = false; throw Error('lost turn ack'); }
@@ -127,4 +128,28 @@ test('rename retains canonical dispatch and directs discovery to established pri
   assertIdentityGuidance(renamed.message);
   assert.deepEqual(f.requests[0], original);
   await f.create()(); assert.equal(f.requests.length, 2);
+});
+
+test('simultaneous first assignments use distinct Mod-wide keys', async () => {
+  const f = fixture();
+  f.setAssignments([{ agentId: 'child', ownerAgentId: 'parent' }, { agentId: 'second', ownerAgentId: 'other' }]);
+  await f.create()(); await f.create()();
+  assert.equal(f.turns.size, 2);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.logs.length, 0);
+});
+
+test('upgrade replays lost legacy acknowledgment and recovers a blocked owner without duplicating either', async () => {
+  const f = fixture();
+  f.setAssignments([{ agentId: 'child', ownerAgentId: 'parent' }, { agentId: 'second', ownerAgentId: 'other' }]);
+  await f.create()();
+  const state = f.data.get(ROOM_PROMPTS_SETTING_KEY);
+  for (const r of state.owners) { delete r.keyVersion; r.turnId = null; }
+  f.turns.clear();
+  const legacy = 'menagerie-room-setup:v1:1:0';
+  await f.context.agents.turns.submit({ ...f.requests[0], idempotencyKey: legacy });
+  await f.create()(); await f.create()();
+  assert.equal(f.logs.length, 0);
+  assert.deepEqual([...f.turns.keys()], [legacy, 'menagerie-room-setup:v2:other:1:0']);
+  assert.deepEqual(f.data.get(ROOM_PROMPTS_SETTING_KEY).owners.map(r => r.turnId), ['turn-0','turn-1']);
 });

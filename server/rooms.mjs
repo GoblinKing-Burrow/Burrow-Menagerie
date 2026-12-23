@@ -25,12 +25,12 @@ export function createRoomPrompts(context, { residents, ownerAgents }) {
           if (turn.id !== receipt.turnId || turn.agentId !== agentId) throw Error('invalid_room_prompt_turn');
           if (turn.status === 'succeeded') { receipt.done = true; await save(); }
           else if (['failed', 'cancelled', 'interrupted'].includes(turn.status)) {
-            receipt.turnId = null; receipt.attempt++; await save();
+            receipt.turnId = null; receipt.keyVersion = 2; receipt.attempt++; await save();
           } else continue;
         }
         if (!receipt || (receipt.signature !== signature && (receipt.done || receipt.turnId || !receipt.message))) {
           const generation = (receipt?.generation ?? 0) + 1;
-          const next = { agentId, signature, generation, attempt: 0, turnId: null, done: !assigned.length,
+          const next = { agentId, keyVersion: 2, signature, generation, attempt: 0, turnId: null, done: !assigned.length,
             message: assigned.length ? `Set up your Menagerie room for your current saved assignment. Your agent name is ${JSON.stringify(agent?.name ?? agentId)}; your agent ID is ${JSON.stringify(agentId)}; assigned resident agent IDs: ${JSON.stringify(assigned)}. This is an assignment snapshot; check the current saved resident directory before acting and use its current roster if assignments have changed. ${MENAGERIE_ROOM_GUIDANCE} This is room setup only, not a visit: do not start a conversation with residents or record a visit.` : null };
           if (receipt) state.owners[state.owners.indexOf(receipt)] = next;
           else state.owners.push(next);
@@ -41,8 +41,21 @@ export function createRoomPrompts(context, { residents, ownerAgents }) {
         // exactly the same turn, even if assignments changed in the meantime.
         const session = await context.agents.sessions.create({ agentId, idempotencyKey: 'menagerie-room-setup:v1' });
         if (!session?.sessionId || session.agentId !== agentId) throw Error('invalid_room_prompt_session');
-        const result = await context.agents.turns.submit({ agentId, sessionId: session.sessionId,
-          idempotencyKey: `menagerie-room-setup:v1:${receipt.generation}:${receipt.attempt}`, message: receipt.message });
+        // Core scopes turn keys to the Mod, not to the agent as session creation does.
+        const suffix = `${receipt.generation}:${receipt.attempt}`;
+        const submit = () => context.agents.turns.submit({ agentId, sessionId: session.sessionId,
+          idempotencyKey: receipt.keyVersion === 2 ? `menagerie-room-setup:v2:${agentId}:${suffix}`
+            : `menagerie-room-setup:v1:${suffix}`, message: receipt.message });
+        let result;
+        try { result = await submit(); }
+        catch (error) {
+          // An unacknowledged legacy turn may already exist. Replay first; only
+          // a confirmed collision proves this exact request was not accepted.
+          if (receipt.keyVersion != null || error.message !== 'mod_external_turn_idempotency_conflict') throw error;
+          receipt.keyVersion = 2;
+          await save();
+          result = await submit();
+        }
         if (!result?.turn?.id || result.turn.agentId !== agentId) throw Error('invalid_room_prompt_turn');
         receipt.turnId = result.turn.id; await save();
         if (receipt.signature !== signature) return sync();

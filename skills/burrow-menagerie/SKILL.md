@@ -24,6 +24,8 @@ In Menagerie 2026.12.07 with Core 2026.12.07 or newer, assigned-resident visits 
 
 An autonomous invitation runs in a dedicated owner/resident session that is reused across reloads, while the companion exchange takes place in the visit room. The owner-session receipt is not proof that the resident was contacted. Existing private sessions stay in history.
 
+With matching Public Core and Menagerie 2026.12.22, the visit minimum accumulates per owner across successful work runs, across sessions and reloads. It credits the run duration Core reports, not elapsed time between runs. Failed or canceled runs, Mod-submitted external turns and resident exchanges are excluded. A chance draw resets accumulated work even if it loses; saving settings or waiting does not itself start a visit. Busy or otherwise ineligible dispatch remains distinct from completed contact.
+
 ## Visitor history and shared history
 
 Room names are labels, not unique identity. Canonical owner identity, current assignment, and recorded room context help distinguish existing authorized rooms. An invitation, a room creation, and participant membership are not evidence a visit occurred.
