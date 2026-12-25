@@ -6,11 +6,11 @@ Menagerie is an ordinary Burrow mod with control, Settings and Archive surfaces.
 
 Activation requires mod ID `burrow-menagerie`, `context.agents.owned.list/create/read/update`, `context.agents.context.register` and `context.agents.context.registerShared`. Missing support fails with `menagerie_native_contract_unavailable` rather than creating an engineering-agent fallback.
 
-Activation also requires `context.agents.runs.list/activity/onCompleted`, `context.agents.sessions.create`, and `context.agents.turns.submit/read` for companion visits, even when visits are disabled. Missing support fails with `menagerie_visits_contract_unavailable`.
+Activation also requires `context.agents.runs.list/activity/onCompleted` and `context.agents.turns.read` for the visit feed and legacy receipts, even when visits are disabled. Missing support fails with `menagerie_visits_contract_unavailable`.
 
 The full feature set also uses Core's safe model and agent catalogs, canonical owned-agent reference-image delegates, native turn submission/read APIs, conversation inventory/turn APIs, operator timezone and ordinary scheduler jobs. The matching UI provides native resident selection/chat, Settings document/form layouts, guarded navigation, owner entity selection, avatar optimization and shared Archive controls. Some older UI hosts offer limited inline/layout fallback; that is not a substitute for the required Core contracts.
 
-The manifest requires Core **2026.12.07 or later**. Update Core first: room prompts require `group_chats_list/create/read/send`, `group_chats_add_participants`, and actual sender identity in group-completion metadata for pair cooldowns. Older hosts are not supported by this release. The date-only minimum accepts Public calendar versions as well as Development revisions; it does not require a Development-only revision. Verify the installed Core contains these coordinated capabilities rather than relying on the Mod update alone. The package declares Node.js **22.13 or newer**; its development workflow uses Node.js 24.
+The manifest requires Core **2026.12.12 or later**. Update Core first: automatic dispatch needs `context.groupChat.rooms()` and a Mod-owned one-shot group prompt via `context.scheduler.list/create/read/update/trigger`. Assignment setup still uses `agents.sessions.create` and `agents.turns.submit/read`. Room prompts require `group_chats_list/create/read/send`, `group_chats_add_participants`, and actual sender identity in group-completion metadata for pair cooldowns. Older hosts are not supported by this release. The date-only minimum accepts Public calendar versions as well as Development revisions; it does not require a Development-only revision. Verify the installed Core contains these coordinated capabilities rather than relying on the Mod update alone. The package declares Node.js **22.13 or newer**; its development workflow uses Node.js 24.
 
 ## Fresh resident context
 
@@ -66,7 +66,7 @@ Back up mod settings with the corresponding native identities, sessions, model s
 | `server/tools.mjs` | Eight closed agent-tool schemas, trusted caller attribution and guidance |
 | `server/dreams.mjs` | Ordinary scheduler integration and retained prior-day evidence |
 | `server/roleplay.mjs` | Shared roleplay guidance text |
-| `server/visits.mjs` | Opt-in completion-feed policy, cooldowns, idle checks and idempotent companion-visit dispatch |
+| `server/visits.mjs`, `server/visit-room.mjs` | Opt-in completion-feed policy, cooldowns, idle checks and idempotent companion-visit dispatch |
 | `ui/settings.js` | Resident Details, Profile documents, Dreams, Autonomous visits and image controls |
 | `ui/control.js` | Resident selector, notebook editor and operator inventory add/edit/remove controls |
 | `ui/visit-log.js` | Explicit visitor-journal list/reader, paging and retry surface |
@@ -109,8 +109,9 @@ Standalone fixture success is **not** a live Core/PostgreSQL test, actual schedu
 
 The full static review used Menagerie source **2026.11.15**, commit `6c90da9729a64fb3d53155caccc546e55c78566c`. It rechecked all ten guides against native lifecycle and context, operator routes, eight tool schemas, world-state validation, Dream evidence and scheduling, visit policy, and UI contracts. No application tests, provider calls or skill scripts were executed; documentation build and link results are recorded separately. Earlier execution receipts above remain historical.
 
-Autonomous visits now persist the session binding before dispatch. New visits use `menagerie-visit-session:v1:<resident agent ID>`, with Core separately scoping session idempotency by owner and mod. Turn submission retains `menagerie-visit:<event cursor>:<resident agent ID>` so repeated visits share history without sharing a turn receipt. Retries keep the saved session binding. Legacy pending visits with previous attempts but no accepted receipt retain their original event-derived session key; otherwise a possibly accepted turn would conflict with a different session. Already accepted receipts are untouched. There is no history merge, deletion or naming API change. See `server/visits.mjs` and the checked-in `test/visits-policy.test.mjs` cases for reload reuse, owner/resident isolation and uncertain-acknowledgement migration.
+### Room dispatch (supersedes private visit sessions)
 
+The Mod checks the canonical roster and stores the room and one-shot job binding before triggering. `jobId` + `runAt` identify a single occurrence. Only a new opportunity advances the instant to reset Core's consumed flag. The Mod checks owner, room, occurrence and receipt ID before settling; it compares instants rather than time-zone spellings. It correlates the scheduled chat run with the completion feed by owner and run ID even across reloads and room resets. A named assignment setup session remains separate. See `test/visits-policy.test.mjs` and `test/visits.integration.test.mjs`.
 
 When the current outgoing recipient set includes an addressed Menagerie resident, the sender also receives the small `menagerie-visit` context record. It encourages natural interaction while leaving the resident free to decline. It does not impose an exchange count, replace identity, grant tools, or attach Menagerie guidance to unrelated operator turns. This is selected from trusted routing metadata, not message-text matching.
 

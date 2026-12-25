@@ -562,7 +562,7 @@ test('manifest uses ordinary mod mounts and declares the actual deletion-lifecyc
   const manifest = JSON.parse(await readFile(new URL('../burrow.mod.json', import.meta.url)));
   assert.equal(manifest.id, MOD_ID); assert.equal(manifest.server, 'server/index.mjs');
   assert.deepEqual(manifest.ui, { control: 'ui/control.js', settings: 'ui/settings.js', archive: 'ui/archive.js' });
-  assert.equal(manifest.system, undefined); assert.equal(manifest.minCoreVersion, '2026.12.07'); assert.equal(manifest.contributions.apiTargets, undefined);
+  assert.equal(manifest.system, undefined); assert.equal(manifest.minCoreVersion, '2026.12.12'); assert.equal(manifest.contributions.apiTargets, undefined);
   assert.deepEqual(manifest.contributions.settings.map(section => section.id), ['details', 'profile-documents', 'dreams', 'autonomous-visits']);
 });
 

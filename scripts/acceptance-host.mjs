@@ -16,7 +16,8 @@ export const targetRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const backendRoot = resolve(process.env.BURROW_CORE_ROOT || resolve(targetRoot, '../Burrow-Backend'));
 export const modId = 'burrow-menagerie';
 export const referencePNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ1sAAAAASUVORK5CYII=', 'base64');
-const sourceNames = ['postgres-composition', 'agent-registry', 'agent-profile-store', 'app-runtime', 'mod-runtime', 'mod-agent-runtime', 'mod-capabilities', 'mod-external-turns', 'scheduled-job-runtime', 'forge-agent-tools', 'mod-continuity', 'curator-runtime'];
+const sourceNames = ['postgres-composition', 'agent-registry', 'agent-profile-store', 'app-runtime', 'mod-runtime', 'mod-agent-runtime', 'mod-capabilities', 'mod-external-turns', 'scheduled-job-runtime',
+  'agent-run-completion-dispatch', 'group-chat-service', 'chat-turn-controller', 'forge-agent-tools', 'mod-continuity', 'curator-runtime'];
 
 export async function nativeBackendAvailability() {
   try {
@@ -81,7 +82,7 @@ async function readJsonBody(req) {
 async function listen(server) { await new Promise((resolveListen, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolveListen); }); return `http://127.0.0.1:${server.address().port}`; }
 async function closeServer(server) { if (server?.listening) { server.closeAllConnections(); await new Promise(resolveClose => server.close(resolveClose)); } }
 
-export async function createAcceptanceHost({ evidenceParent = '/tmp/menagerie-acceptance', modelResponder = null, continuityClock = undefined } = {}) {
+export async function createAcceptanceHost({ evidenceParent = '/tmp/menagerie-acceptance', modelResponder = null, continuityClock = undefined, dispatchRunCompletions = false } = {}) {
   const url = privateDatabaseURL();
   const native = await nativeModules();
   const pg = createRequire(join(backendRoot, 'package.json'))('pg');
@@ -91,7 +92,8 @@ export async function createAcceptanceHost({ evidenceParent = '/tmp/menagerie-ac
   const schema = `menagerie_acceptance_${randomBytes(8).toString('hex')}`;
   const admin = new pg.Pool({ connectionString: url.href, max: 2 });
   let pool, app, scheduler, dispatcher, continuity, modelServer, apiServer, baseURL, modelURL;
-  let mods = [], closing;
+  let mods = [], closing, completionDispatch, groupChat;
+  const groupChannelRuns = new Map();
   const allMods = [], requests = [], httpRequests = [], events = [], modelErrors = [], plans = new Map(), checkpoints = [];
   const logger = Object.fromEntries(['info', 'warn', 'error'].map(level => [level, (...args) => events.push({ level, args })]));
   logger.event = (event, fields, extra) => events.push({ event, fields, extra });
@@ -107,7 +109,9 @@ export async function createAcceptanceHost({ evidenceParent = '/tmp/menagerie-ac
     closing ||= (async () => {
       const errors = [];
       const attempt = async (name, action) => { try { await action(); } catch (error) { errors.push({ name, error: error.message }); } };
+      await attempt('completions', () => completionDispatch?.close());
       await attempt('scheduler', () => scheduler?.close());
+      await attempt('room turns', () => groupChat?.close());
       await attempt('dispatcher', () => dispatcher?.close());
       await attempt('mods', () => native.cleanupMods(allMods, { logger }));
       await attempt('continuity', () => continuity?.close());
@@ -170,6 +174,16 @@ export async function createAcceptanceHost({ evidenceParent = '/tmp/menagerie-ac
     modelURL = await listen(modelServer);
     const connection = await app.stores.models.save({ provider: 'fixture', apiType: 'openai-chat-completions', baseUrl: `${modelURL}/v1`, apiKey: 'private-loopback-fixture-only',
       models: [{ id: 'menagerie-mock', selected: true, contextWindowOverride: 200000 }] });
+    const groupChannelRoot = app.stores.scheduledJobs.rootDir;
+    if (dispatchRunCompletions) {
+      // Same shared activity map and advisory completion dispatcher as the UI
+      // host. Reload replaces the child, not the feed, room service or scheduler.
+      groupChat = native.createGroupChatService({ runtimeDataRoot: async () => groupChannelRoot, projectRoot: runtimeRoot,
+        stores: app.stores, resolveAgentRuntime, executeTurn: native.runChatTurnFromBody, groupChannelRuns });
+      await groupChat.start();
+      completionDispatch = native.createAgentRunCompletionDispatch({ feed: app.stores.agentRuns, activeRuns: new Map(),
+        getHosts: () => mods.filter(mod => mod.status === 'loaded').map(mod => mod.host) });
+    }
     dispatcher = native.createModExternalTurnDispatcher({ store: app.stores.externalTurns, stores: app.stores, rootDir: runtimeRoot, resolveAgentRuntime });
     scheduler = native.createRuntimeScheduledJobScheduler({ storeFactory: () => app.stores.scheduledJobs, closeStore: async () => {},
       stores: app.stores, rootDir: runtimeRoot, resolveAgentRuntime, activeOwnerModIds: () => mods.filter(mod => mod.status === 'loaded').map(mod => mod.id) });
@@ -177,7 +191,7 @@ export async function createAcceptanceHost({ evidenceParent = '/tmp/menagerie-ac
     // unattended polling timer. Acceptance explicitly triggers its own jobs.
     await pool.query('INSERT INTO mod_lifecycle(mod_id,enabled,created_at,updated_at) VALUES($1,TRUE,$2,$2)', [modId, new Date().toISOString()]);
     continuity = native.createModContinuityService({ stores: app.stores, runtimeRoot, logger, ...(continuityClock ? { clock: continuityClock } : {}) });
-    const loadOptions = { modContinuity: continuity, runtimeRoot, stores: app.stores, resolveAgentRuntime, scheduledJobScheduler: scheduler, externalTurnDispatcher: dispatcher,
+    const loadOptions = { modContinuity: continuity, runtimeRoot, groupChannelRoot, groupChannelRuns, stores: app.stores, resolveAgentRuntime, scheduledJobScheduler: scheduler, externalTurnDispatcher: dispatcher,
       modStoreFactory: app.modStoreFactory, enabledModIds: app.enabledModIds, modCatalogWriter: app.modCatalogWriter, logger,
       activationTimeoutMs: 15000, routeTimeoutMs: 20000 };
     const load = async () => { mods = await native.loadMods(loadOptions); allMods.push(...mods); return mods; };
@@ -203,7 +217,7 @@ export async function createAcceptanceHost({ evidenceParent = '/tmp/menagerie-ac
     baseURL = await listen(apiServer);
     const host = {
       native, app, stores: app.stores, pool, schema, runtimeRoot, installedRoot, evidenceDir, baseURL, modelURL, connection,
-      requests, httpRequests, events, modelErrors, checkpoints, resolveAgentRuntime,
+      requests, httpRequests, events, modelErrors, checkpoints, resolveAgentRuntime, groupChannelRuns,
       get mod() { return mods[0]; }, get mods() { return mods; }, scheduler, dispatcher, continuity,
       plan(marker, plan) { assert.ok(marker && !plans.has(marker)); plans.set(marker, plan); },
       requestsFor(marker) { return requests.filter(request => currentTask(request.body).includes(marker)); },
