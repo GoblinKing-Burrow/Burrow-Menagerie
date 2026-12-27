@@ -39,17 +39,18 @@ Discover current Menagerie operations and schemas through its Mod catalog. The a
 | `menagerie_registry` | `query` retrieves recorded gifts, loans, and returns. |
 | `menagerie_notebook` / `menagerie_dream` | Resident-controlled notes/reflections, not visitor journal tools. Availability depends on caller identity. |
 
-Example visitor history read: `{"operation":"list","agentId":"<resident-id>","limit":5}`. A recap uses `operation:"record"`, the resident `agentId`, a stable `operationKey`, and `summary`; `unfinished` is optional. Trusted caller context determines the visitor. Journals are retrieved on demand, not preloaded into ordinary work context.
+Example visitor history read: `{"operation":"list","agentId":"<resident-id>","limit":5}`. A recap uses `operation:"record"`, the resident `agentId`, a stable `operationKey`, and `summary`; `unfinished` is optional. Trusted caller context determines the visitor. Journals are retrieved on demand, not preloaded into ordinary work context. A resident can separately call `menagerie_visit_log` with `operation:"visitors"` to list its inbound visitors (optional `limit` and `cursor`); agent visits return only who/date, while operator visits may include the public note. This does not expose another visitor's private journal.
 
 Writes record supplied events; they do not establish that an invitation or failed contact was a completed visit. A retry uses identical input and the same stable operation key, including after interruption. A successful recorded event is not a second event on retry. No extra model pass is required to use the journal.
 
-**Development Menagerie 2026.12.14.2:** Residents can retrieve private originals with `menagerie_notebook` operation `lookup`. Set `category` to `notebook`, `inventory`, or `recent-interactions`; optionally set `entryId`. Pass `nextCursor` as `cursor` with the same filter until null, joining `jsonPart` by entry ID before parsing a complete entry. Restart on `stale_memory_cursor`. An item missing from sampled context is not necessarily missing from storage.
+**Public Menagerie 2026.12.16 and compatible Development:** Residents can retrieve private originals with `menagerie_notebook` operation `lookup`. Set `category` to `notebook`, `inventory`, or `recent-interactions`; optionally set `entryId`. Pass `nextCursor` as `cursor` with the same filter until null, joining `jsonPart` by entry ID before parsing a complete entry. Restart on `stale_memory_cursor`. An item missing from sampled context is not necessarily missing from storage.
 
 ## Belongings and provenance
 
 `menagerie_inventory` stores holdings; `menagerie_exchange` records tracked gifts, loans, and returns. These are persistent writes, not incidental conversation effects.
 
 - An already tracked gift uses `menagerie_exchange` `gift` with the giver's owned `itemId`; transfer records provenance without adding a duplicate.
+- An explicitly established operator gift or loan uses `menagerie_exchange` `receive_operator` with `kind`, `item`, `operatorStatement`, and stable `operationKey`. It records the operator's actual statement to the current caller and updates the holding; do not use it to attribute a gift from another agent to the operator.
 - For an established untracked acquisition, the resident recipient can `add` an inventory item and then `record_acquisition` on its returned `itemId`, with `kind:"gift"` and `from` identifying the giver where known. Each write has its own stable `operationKey`. If `add` succeeded, provenance can be completed on that item without adding another.
 - Saved assigned agents can target their resident's `agentId` for authorized holdings operations. This does not impersonate the resident or grant access to other residents' inventory.
 - Inventory `update` and `delete` use the returned `updatedAt` as `expectedUpdatedAt` for concurrency checks. Ownership, loans, and known provenance are distinct data; omitted facts remain unset rather than being inferred.
