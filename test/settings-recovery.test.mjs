@@ -22,6 +22,7 @@ function fixture(override) {
     clear: () => node.replaceChildren(),
   });
   const calls = [];
+  let draft;
   const cleanup = mountSettings({
     section: "details",
     selectedAgentId: "first",
@@ -29,7 +30,7 @@ function fixture(override) {
     overflow: surface(document.querySelector("#overflow")),
     confirm: async () => true,
     navigate: (fn) => fn(),
-    setDraft: () => {},
+    setDraft: (x) => (draft = x),
     api: async (path, init) => {
       calls.push([path, init]);
       const result = override?.(path, init);
@@ -48,6 +49,7 @@ function fixture(override) {
     dom,
     root,
     calls,
+    get draft() { return draft; },
     cleanup,
   };
 }
@@ -148,6 +150,15 @@ test("reference mutations are blocked until initial GET settles, then upload rep
     );
     upload.dispatchEvent(new h.dom.window.Event("change", { bubbles: true }));
     await tick();
+    assert.equal(h.calls.filter(([, init]) => init.method === "PUT").length, 0);
+    assert.equal(h.draft.dirty, true);
+    assert.equal(panel.querySelector("img").src, "data:image/png;base64,b3JpZ2luYWw=");
+    button(h.root, "Discard").click();
+    assert.equal(panel.querySelector("img").src, "data:image/png;base64,b2xk");
+    assert.equal(h.draft.dirty, false);
+    upload.dispatchEvent(new h.dom.window.Event("change", { bubbles: true }));
+    await tick();
+    assert.equal(await h.draft.save(), true);
     assert.equal(h.calls.filter(([, init]) => init.method === "PUT").length, 1);
     assert.equal(
       panel.querySelector('input[aria-label="Reference photo file"]').value,
@@ -185,6 +196,54 @@ test("failed reference load keeps mutation controls locked and exposes a success
     assert.equal(retry.hidden, true);
     assert.equal(button(panel, "Upload").disabled, false);
     assert.equal(panel.querySelector('[role="alert"]')?.textContent ?? "", "");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("Details checkpoints successful fields and retries only the failed reference removal", async () => {
+  let fail = true;
+  const h = fixture((path, init) => {
+    if (!path.endsWith("/reference-image")) return;
+    if (init.method === "GET") return {
+      ok: true,
+      referenceImage: { fileName: "old.png", contentUrl: "data:image/png;base64,b2xk" },
+    };
+    if (fail) return { ok: false, error: "Removal unavailable" };
+    return { ok: true, referenceImage: null };
+  });
+  try {
+    await tick();
+    const writes = () => h.calls.filter(([, init]) => init.method !== "GET");
+    const name = h.root.querySelector('[aria-label="Displayed name"]');
+    const preview = h.root.querySelector(".menagerie-reference img");
+    const remove = button(h.root, "Remove reference photo");
+    remove.click();
+    await tick();
+    assert.equal(preview.hidden, true);
+    assert.equal(h.draft.dirty, true);
+    h.draft.discard();
+    assert.equal(preview.hidden, false);
+    assert.equal(h.draft.dirty, false);
+    name.value = "Renamed";
+    name.dispatchEvent(new h.dom.window.Event("input", { bubbles: true }));
+    remove.click();
+    await tick();
+    assert.equal(writes().length, 0);
+    const saving = h.draft.save();
+    assert.equal(h.draft.busy, true);
+    assert.equal(button(h.root, "Discard").disabled, true);
+    assert.equal(remove.disabled, true);
+    assert.equal(await saving, false);
+    assert.equal(h.draft.dirty, true);
+    assert.equal(h.draft.busy, false);
+    assert.match(h.root.textContent, /Some changes saved. Removal unavailable/);
+    assert.equal(preview.hidden, true);
+    fail = false;
+    assert.equal(await h.draft.save(), true);
+    assert.deepEqual(writes().map(([, init]) => init.method), ["PUT", "DELETE", "DELETE"]);
+    assert.equal(h.draft.dirty, false);
+    assert.equal(name.value, "Renamed");
   } finally {
     h.cleanup();
   }

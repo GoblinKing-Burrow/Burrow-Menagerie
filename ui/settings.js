@@ -152,114 +152,105 @@ export function mountSettings(ctx) {
   const alive = (v) => !s.signal.aborted && v === revision;
   function publish() {
     if (s.signal.aborted) return;
+    const current = scopes;
+    const busy = () => immediate || current.some((x) => x.busy);
+    for (const x of current) x.render(busy());
     ctx.setDraft({
-      dirty: scopes.some((x) => x.dirty()),
-      busy: immediate || scopes.some((x) => x.busy),
+      dirty: current.some((x) => x.dirty()),
+      busy: busy(),
       save: async () => {
-        for (const x of scopes)
+        if (current !== scopes) return true;
+        if (busy()) return false;
+        for (const x of current)
           if (x.dirty() && !(await x.save())) return false;
-        publish();
-        return !scopes.some((x) => x.dirty());
+        return !current.some((x) => x.dirty());
       },
       discard: () => {
-        for (const x of scopes) x.discard();
-        publish();
+        if (!busy()) for (const x of current) x.discard();
       },
     });
   }
-  function bind(form, read, restore, write, label, v, onSaved = () => {}) {
+  function bind(form, read, restore, write, v, onSaved = () => {}, images = []) {
     let baseline = JSON.stringify(read());
-    const feedback = el("p", { className: "settings-status", role: "status" }),
-      save = el("button", {
-        type: "submit",
-        text: typeof label === "function" ? label() : label,
-        className: "primary settings-action",
-      });
+    const feedback = el("p", { className: "settings-status", role: "status" });
+    const save = el("button", {
+      type: "submit",
+      className: "primary settings-action",
+    });
+    const discard = actionButton("Discard", () => state.discard());
+    function message(text, role = "status") {
+      feedback.textContent = text;
+      feedback.setAttribute("role", role);
+    }
     const state = {
       busy: false,
-      dirty: () => JSON.stringify(read()) !== baseline,
+      dirty: () => JSON.stringify(read()) !== baseline || images.some((x) => x.dirty()),
+      render: (busy) => {
+        const dirty = state.dirty();
+        if (dirty && feedback.textContent === "Saved.") message("");
+        save.disabled = discard.disabled = busy || !dirty;
+        save.textContent = state.busy ? "Saving…" : "Save changes";
+        for (const image of images) image.lock(busy);
+      },
       discard: () => {
         if (state.busy || immediate || !alive(v)) return;
         restore(JSON.parse(baseline));
-        feedback.textContent = "";
-        update();
+        for (const image of images) image.discard();
+        changed();
       },
       save: async () => {
         if (immediate || scopes.some((x) => x.busy) || !alive(v)) return false;
         if (!form.reportValidity()) return false;
         if (!state.dirty()) return true;
-        let payload;
-        try {
-          payload = read(true);
-        } catch (e) {
-          feedback.textContent = e.message;
-          feedback.setAttribute("role", "alert");
-          return false;
-        }
         const snapshot = JSON.stringify(read());
         state.busy = true;
-        update();
-        let result;
+        message("");
+        publish();
+        let result, committed = false, failed = false;
         try {
-          result = await write(payload);
-          if (!alive(v)) return false;
-          baseline = snapshot;
-          feedback.textContent = "Saved.";
-          feedback.setAttribute("role", "status");
-        } catch (e) {
-          if (alive(v)) {
-            feedback.textContent = e.message;
-            feedback.setAttribute("role", "alert");
-            state.busy = false;
-            update();
+          // These are separate endpoints. Checkpoint each success so retry and
+          // Discard affect only outstanding changes, never a committed write.
+          if (snapshot !== baseline) {
+            result = await write(read(true));
+            if (!alive(v)) return false;
+            baseline = snapshot;
+            committed = true;
           }
-          return false;
-        }
-        try {
-          await onSaved(result);
-        } catch (e) {
-          if (alive(v)) {
-            feedback.textContent = `Saved, but refresh failed: ${e.message}`;
-            feedback.setAttribute("role", "alert");
+          for (const image of images) {
+            if (!image.dirty()) continue;
+            await image.save();
+            if (!alive(v)) return false;
+            committed = true;
           }
+          if (!state.dirty()) message("Saved.");
+        } catch (e) {
+          failed = true;
+          if (alive(v)) message((committed ? "Some changes saved. " : "") + e.message, "alert");
         } finally {
+          try {
+            if (committed && alive(v)) await onSaved(result);
+          } catch (e) {
+            if (alive(v) && !failed) message(`Saved, but refresh failed: ${e.message}`, "alert");
+          }
           state.busy = false;
-          if (alive(v)) update();
+          if (alive(v)) publish();
         }
-        return !state.dirty();
+        return alive(v) && !failed && !state.dirty();
       },
     };
-    function update() {
-      save.disabled = state.busy || !state.dirty();
-      save.textContent = state.busy
-        ? "Saving…"
-        : typeof label === "function"
-          ? label()
-          : label;
+    function changed() {
+      message("");
       publish();
     }
-    form.append(
-      el(
-        "div",
-        { className: "card-actions" },
-        save,
-        el("button", {
-          type: "button",
-          text: "Discard changes",
-          className: "secondary settings-action",
-          onclick: state.discard,
-        }),
-      ),
-      feedback,
-    );
-    form.addEventListener("input", update);
-    form.addEventListener("change", update);
+    form.append(el("div", { className: "card-actions" }, discard, save), feedback);
+    form.addEventListener("input", changed);
+    form.addEventListener("change", changed);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       state.save();
     });
     scopes.push(state);
-    update();
+    publish();
     return state;
   }
   function updateListSelection() {
@@ -479,7 +470,13 @@ export function mountSettings(ctx) {
       className: "menagerie-avatar",
     });
     details.prepend(avatarPanel, image);
-    if (id) avatar(id, r, avatarPanel, v);
+    const images = [];
+    function setupImages(resident) {
+      const portrait = avatar(id, resident, avatarPanel, v);
+      if (portrait) images.push(portrait);
+      images.push(reference(id, image, v));
+    }
+    if (id) setupImages(r);
     else
       avatarPanel.append(
         el("p", { text: "Save the resident before adding an avatar." }),
@@ -548,7 +545,6 @@ export function mountSettings(ctx) {
         }
         return result;
       },
-      () => (id ? "Save resident" : "Add resident"),
       v,
       async (result) => {
         heading.textContent = "Resident details";
@@ -559,13 +555,13 @@ export function mountSettings(ctx) {
           inputs.id.readOnly = true;
           addDeleteAction();
           avatarPanel.replaceChildren();
-          avatar(id, result.resident, avatarPanel, v);
           image.replaceChildren();
-          reference(id, image, v);
+          setupImages(result.resident);
         }
         await ctx.refreshAgents?.();
         if (alive(v)) await loadList();
       },
+      images,
     );
     function addDeleteAction() {
       const notice = el("p", { className: "settings-status", role: "alert" });
@@ -611,9 +607,7 @@ export function mountSettings(ctx) {
     }
     if (id) addDeleteAction();
     detail.append(form);
-    if (id) {
-      reference(id, image, v);
-    } else {
+    if (!id) {
       image.append(
         el("p", { text: "Save the resident before adding a reference image." }),
       );
@@ -699,7 +693,6 @@ export function mountSettings(ctx) {
         for (const key in fields) fields[key].value = values[key];
       },
       (values) => s.request(path(id), "PUT", values),
-      "Save profile documents",
       v,
     );
     // Keep the native editor’s three rows: title, stretchable field, actions.
@@ -712,7 +705,8 @@ export function mountSettings(ctx) {
       );
       return;
     }
-    let saved = resident.avatar || "";
+    let saved = resident.avatar || "",
+      staged = saved;
     const preview = el("div", {
         className: "agent-avatar-preview",
         "aria-label": "Resident avatar",
@@ -734,7 +728,7 @@ export function mountSettings(ctx) {
         "aria-label": "Choose avatar file",
       }),
       choose = button("Change", () => upload.click()),
-      remove = button("Remove image", () => run(() => save("")));
+      remove = button("Remove image", () => run(() => stage("")));
     const control = el(
       "div",
       { className: "avatar-file-control" },
@@ -760,51 +754,34 @@ export function mountSettings(ctx) {
     );
     function show() {
       preview.replaceChildren();
-      if (saved.startsWith("data:image/"))
-        preview.append(el("img", { src: saved, alt: "" }));
+      if (staged.startsWith("data:image/"))
+        preview.append(el("img", { src: staged, alt: "" }));
       else preview.textContent = (resident.name?.[0] || "?").toUpperCase();
-      remove.hidden = !saved;
+      remove.hidden = !staged;
     }
-    async function save(value) {
+    function stage(value, name = "") {
       if (!alive(v)) return;
-      const result = await s.request(`${path(id)}/avatar`, "PUT", {
-        avatar: value,
-      });
-      if (!alive(v)) return;
-      saved = result.resident.avatar || "";
-      fileName.value = "";
+      staged = value;
+      fileName.value = staged === saved ? "" : name;
       show();
-      info.textContent = saved ? "Avatar saved." : "Avatar removed.";
-      try {
-        await ctx.refreshAgents?.();
-        if (alive(v)) await loadList();
-      } catch (e) {
-        if (alive(v)) {
-          info.textContent += ` Refresh failed: ${e.message}`;
-          info.setAttribute("role", "alert");
-        }
-      }
+      info.textContent = staged === saved ? "" : "Unsaved avatar change.";
+      info.setAttribute("role", "status");
     }
     async function put(file) {
-      const value = await ctx.optimizeAvatar(file);
-      if (alive(v)) await save(value);
+      stage(await ctx.optimizeAvatar(file), file.name);
     }
     async function run(fn) {
       if (!alive(v) || immediate || scopes.some((x) => x.busy)) return;
       await act(async () => {
-        const controls = [upload, choose, remove];
-        controls.forEach((x) => (x.disabled = true));
-        info.textContent = "Saving avatar…";
+        info.textContent = "Preparing avatar…";
         info.setAttribute("role", "status");
         try {
           await fn();
         } catch (e) {
           if (alive(v)) {
-            info.textContent = e.message || "Could not save avatar.";
+            info.textContent = e.message || "Could not prepare avatar.";
             info.setAttribute("role", "alert");
           }
-        } finally {
-          if (alive(v)) controls.forEach((x) => (x.disabled = false));
         }
       });
     }
@@ -823,11 +800,24 @@ export function mountSettings(ctx) {
       }
     });
     show();
+    return {
+      dirty: () => staged !== saved,
+      lock: (busy) => {
+        for (const item of [upload, choose, remove]) item.disabled = busy;
+      },
+      discard: () => stage(saved),
+      save: async () => {
+        const result = await s.request(`${path(id)}/avatar`, "PUT", { avatar: staged });
+        if (!alive(v)) return;
+        saved = result.resident.avatar || "";
+        stage(saved);
+      },
+    };
   }
   function reference(id, parent, v) {
     const base = `${path(id)}/reference-image`,
       info = el("p", { className: "settings-status", role: "status" }),
-      preview = el("img", { alt: "Saved reference image" }),
+      preview = el("img", { alt: "Reference image preview" }),
       previewBox = el(
         "div",
         {
@@ -877,7 +867,8 @@ export function mountSettings(ctx) {
       info,
     );
     let loaded = false,
-      saving = false;
+      saved = null,
+      staged = null;
     const types = ["image/png", "image/jpeg", "image/webp"];
     function show(referenceImage) {
       if (!alive(v)) return;
@@ -904,13 +895,13 @@ export function mountSettings(ctx) {
         "image/jpeg": "jpg",
         "image/webp": "webp",
       }[file.type];
-      const r = await s.request(base, "PUT", {
-        fileName: file.name || `reference.${extension}`,
-        content,
-      });
-      if (!alive(v)) return;
-      show(r.referenceImage);
-      info.textContent = "Reference saved (original bytes).";
+      stage({ fileName: file.name || `reference.${extension}`, contentUrl: content });
+    }
+    function stage(value) {
+      staged = value?.fileName === saved?.fileName && value?.contentUrl === saved?.contentUrl
+        ? saved : value;
+      show(staged);
+      if (staged !== saved) info.textContent = "Unsaved reference photo change.";
     }
     upload.addEventListener("change", () => {
       const file = upload.files?.[0];
@@ -956,12 +947,7 @@ export function mountSettings(ctx) {
       }),
     );
     const remove = button("Remove reference photo", () =>
-      run(async () => {
-        await s.request(base, "DELETE");
-        if (!alive(v)) return;
-        show(null);
-        info.textContent = "Reference removed.";
-      }),
+      run(() => stage(null)),
     );
     const choose = button("Upload", () => upload.click());
     choose.className = paste.className = "secondary settings-action";
@@ -981,22 +967,13 @@ export function mountSettings(ctx) {
     const retry = actionButton("Retry loading reference photo", () => load());
     retry.hidden = true;
     panel.append(retry);
-    function lock() {
+    function lock(busy = immediate || scopes.some((x) => x.busy)) {
       for (const control of [upload, choose, paste, remove])
-        control.disabled = !loaded || saving;
+        control.disabled = !loaded || busy;
     }
     async function run(fn) {
-      if (!loaded || saving || !alive(v)) return;
-      await act(async () => {
-        saving = true;
-        lock();
-        try {
-          await fn();
-        } finally {
-          saving = false;
-          if (alive(v)) lock();
-        }
-      });
+      if (!loaded || !alive(v)) return;
+      await act(fn);
     }
     async function load() {
       retry.hidden = true;
@@ -1005,7 +982,8 @@ export function mountSettings(ctx) {
       try {
         const result = await s.request(base);
         if (!alive(v)) return;
-        show(result.referenceImage);
+        saved = staged = result.referenceImage || null;
+        show(saved);
         loaded = true;
         lock();
       } catch (error) {
@@ -1018,6 +996,19 @@ export function mountSettings(ctx) {
     parent.append(panel);
     show(null);
     load();
+    return {
+      dirty: () => staged !== saved,
+      lock,
+      discard: () => { if (loaded) stage(saved); },
+      save: async () => {
+        const result = staged
+          ? await s.request(base, "PUT", { fileName: staged.fileName, content: staged.contentUrl })
+          : await s.request(base, "DELETE");
+        if (!alive(v)) return;
+        saved = staged ? result.referenceImage : null;
+        stage(saved);
+      },
+    };
   }
   async function act(fn) {
     if (immediate || scopes.some((x) => x.busy) || s.signal.aborted) return;
@@ -1107,7 +1098,6 @@ export function mountSettings(ctx) {
             acceptedPair = JSON.stringify([p.modelConnectionId, p.model]);
           return result;
         },
-        "Save Dream configuration",
         v,
       );
     };
@@ -1219,7 +1209,6 @@ export function mountSettings(ctx) {
         for (const key in inputs) inputs[key].value = values[key];
       },
       (values) => s.request("/social-visits/settings", "PUT", values),
-      "Save visit settings",
       v,
     );
     detail.append(form);

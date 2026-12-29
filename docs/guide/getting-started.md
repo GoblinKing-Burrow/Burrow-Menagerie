@@ -34,10 +34,10 @@ Package availability is separate from these instructions. If Menagerie does not 
 2. Enter a stable **Resident ID** and a **Displayed name**. Use a short ID such as `moss`; IDs allow letters, numbers, dots, underscores and hyphens, but not `.` or `..` alone. The ID cannot be renamed later in this form.
 3. Choose a **Provider** and **Model**.
 4. Leave **Owner** as **Independent resident**, or choose an available agent. Ownership grants that agent permission to edit the resident's Soul and Orientation; it does not transfer operator control.
-5. Review **A2A**, **Forge**, and **Show in Agents**, then click **Add resident**.
-6. Open **Profile documents**. Write the resident's **SOUL.md** and **ORIENTATION.md**, then click **Save profile documents**. Both start empty; creation does not invent a biography.
+5. Review **A2A**, **Forge**, and **Show in Agents**, then click **Save changes**.
+6. Open **Profile documents**. Edit **SOUL.md** and **ORIENTATION.md**, clicking **Save changes** before switching documents. Both start empty; creation does not invent a biography.
 
-You can now add an avatar or reference photo in Details. Image changes save immediately, separately from the profile forms. See [Resident profiles](residents.md) for the exact save behavior.
+You can now add an avatar or reference photo in Details. Preview the images, then choose **Save changes** in Details. See [Resident profiles](residents.md) for the exact save behavior.
 
 ## Start talking
 

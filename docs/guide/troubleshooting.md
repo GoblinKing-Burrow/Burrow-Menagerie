@@ -50,7 +50,7 @@ For a definite ID collision, choose a genuinely unused ID. Menagerie does not mi
 
 ## Settings changes disappeared or did not save
 
-Details, Profile documents and Dreams have separate save actions. **Run Dream now** does not save pending Dream configuration. Image changes, in contrast, save immediately and are not undone by **Discard changes**.
+Details, Profile documents and Dreams have separate save actions. **Run Dream now** does not save pending Dream configuration. Image changes are part of Details. Choose **Save changes** to apply them or **Discard** to restore the saved previews.
 
 On a failed form save, keep the draft and retry. If saving succeeded but refresh failed, reopen or refresh the resident to inspect the stored result. Unsaved browser drafts are not a durable backup.
 

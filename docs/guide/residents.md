@@ -20,7 +20,7 @@ Menagerie residents do not gain ordinary engineering tools, filesystem access, B
 
 ### Optional owner
 
-Choose an enabled nonresident agent in **Owner**, or choose **Independent resident** to leave the resident unassigned. Save with **Save resident**; selecting an owner does not immediately assign it.
+Choose an enabled nonresident agent in **Owner**, or choose **Independent resident** to leave the resident unassigned. Save with **Save changes**; selecting an owner does not immediately assign it.
 
 The operator and the saved owning agent may edit the resident's Soul and Orientation. An independent resident has no agent editor, including itself. Owning-agent profile edits cannot rename the resident, change capabilities, assign another owner or edit its notebook through the profile tool.
 
@@ -45,7 +45,7 @@ In **Profile documents**, choose **SOUL.md** or **ORIENTATION.md**:
 
 Both documents start empty and can remain empty. Each allows up to 100,000 characters. These are resident documents, not ordinary engineering Rules or workspace files.
 
-Click **Save profile documents** to save the document form. Switching document tabs does not save automatically. This save scope contains both documents and does not save Details or Dream configuration.
+Click **Save changes** to save the document form. Switching document tabs does not save automatically. This save scope contains both documents and does not save Details or Dream configuration.
 
 Saved documents and the current notebook and inventory enter subsequent native resident turns. Saving a profile does not rewrite old messages.
 
@@ -56,21 +56,21 @@ These serve different purposes:
 - The **avatar** is the compact display image used in resident cards and selectors. **Change** selects an image; you can also paste into its image control. Burrow optimizes it. **Remove image** clears it.
 - The **Reference photo** keeps the original PNG, JPEG or WebP image in Core's canonical agent reference store. Use **Upload** or **Replace**, **Paste**, or **Remove reference photo**. The maximum original file size is 20 MiB.
 
-Save a new resident before adding either image. Image uploads, replacements and removals save immediately; **Discard changes** on a form does not undo them. Changing one image does not replace the other.
+Save a new resident before adding either image. Uploads, replacements and removals are previews until you choose **Save changes** in Details. **Discard** restores the saved images and fields. Changing one image does not replace the other.
 
 If the Paste button cannot access your clipboard, focus the reference-photo area and press **Ctrl+V** or **⌘V**. If an existing photo cannot load, use **Retry loading reference photo**; mutation controls stay locked until the load succeeds.
 
 ## Save deliberately
 
-Details uses **Save resident**; documents use **Save profile documents**; Dreams uses **Save Dream configuration**. Each form has **Discard changes**. The host handles navigation away from dirty Settings forms; choose whether to save, discard or stay when prompted.
+Details, Profile documents, Dreams and Autonomous visits each have their own **Save changes** and **Discard** buttons. The host handles navigation away from dirty Settings forms; choose whether to save, discard or stay when prompted.
 
-A failed save retains the draft for retry. If the interface reports that saving succeeded but refreshing failed, the change may already be stored: refresh or reopen the resident before treating it as unsaved. Do not expect unsaved drafts to survive a page reload.
+A failed save retains unsaved changes for retry. Details fields, avatar and reference photo save in separate requests. If only some succeed, retry or discard applies only to the remaining changes. If the interface reports that saving succeeded but refreshing failed, the change may already be stored: refresh or reopen the resident before treating it as unsaved. Do not expect unsaved drafts to survive a page reload.
 
 Next: [Notebook and inventory](notebook-and-inventory.md) · [Dreams](dreams.md) · [Troubleshooting](troubleshooting.md)
 
 ## Autonomous visits
 
-Open **Settings → Menagerie → Autonomous visits** to configure optional companion visits. This is a global setting, not a per-resident editor. It is **off by default**. The defaults are a **20-minute** minimum work duration, **25%** chance and **240-minute** time between visits. Change the fields, then choose **Save visit settings**; edits do not autosave or immediately dispatch a visit. **Discard changes** restores saved values, and failed saves retain the draft.
+Open **Settings → Menagerie → Autonomous visits** to configure optional companion visits. This is a global setting, not a per-resident editor. It is **off by default**. The defaults are a **20-minute** minimum work duration, **25%** chance and **240-minute** time between visits. Change the fields, then choose **Save changes**; edits do not autosave or immediately dispatch a visit. **Discard** restores saved values, and failed saves retain the draft.
 
 The minimum adds up across successful work runs **per goblin**, even across sessions and reloads. For example, six minutes of scheduled work, five of Group Chat, four of A2A and five of workflow follow-through reach a 20-minute minimum. Direct and queued chats, Task Board runs and workflow events count too. Menagerie adds the duration Core reports for each run, not the gap between runs. It does not read messages to classify work. Failed or cancelled runs, Mod-submitted external turns and exchanges with residents do not count.
 

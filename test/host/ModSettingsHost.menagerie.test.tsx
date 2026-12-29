@@ -220,7 +220,7 @@ it("protects resident edits with real Stay, failed Save, and Discard across view
   expect(screen.getByRole("alert").textContent).toContain("Could not save");
   fireEvent.click(screen.getByRole("button", { name: "Dreams" }));
   await screen.findByRole("alertdialog");
-  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Discard" }));
   await screen.findByRole("checkbox", { name: "Scheduled Dreams" });
   expect(
     screen.queryByRole("textbox", { name: "Displayed name" }),
@@ -246,7 +246,7 @@ it("saves inherited Dream model as null/null and keeps Run now separate from an 
     ),
   ).toHaveLength(0);
   fireEvent.click(
-    screen.getByRole("button", { name: "Save Dream configuration" }),
+    screen.getByRole("button", { name: "Save changes" }),
   );
   await waitFor(() =>
     expect(
@@ -390,7 +390,7 @@ it.each(["Profile documents", "Dreams"])(
       within(screen.getByRole("complementary", { name: "Residents" })).getByRole("button", { name: "Add resident" }),
     );
     await screen.findByRole("alertdialog");
-    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Discard" }));
     await screen.findByRole("textbox", { name: "Resident ID" });
     expect(h.primary.querySelector('.menagerie-resident-choice[aria-pressed="true"]')).toBeNull();
   },

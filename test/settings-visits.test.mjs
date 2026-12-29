@@ -110,7 +110,7 @@ for (const modern of [true, false])
       for (const key of ["minRunMinutes", "chancePercent", "cooldownMinutes"])
         assert.equal(h.input(key).value, String(defaults[key]));
       assert.equal(h.draft.dirty, false);
-      assert.equal(h.button("Save visit settings").disabled, true);
+      assert.equal(h.button("Save changes").disabled, true);
       assert.equal(
         h.primary.querySelector(".menagerie-inventory"),
         null,
@@ -141,7 +141,7 @@ test("toggle and thresholds stage, shared/local discard restores, shared Save se
     assert.equal(h.input("minRunMinutes").value, "20");
     assert.equal(h.draft.dirty, false);
     h.edit("enabled", true);
-    h.button("Discard changes").click();
+    h.button("Discard").click();
     assert.equal(h.draft.dirty, false);
     h.edit("enabled", true);
     h.edit("minRunMinutes", 0);

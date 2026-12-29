@@ -77,11 +77,15 @@ for (const section of ["details", "profile-documents", "dreams"]) {
           : document.querySelector(`[aria-label="${label}"]`);
       const buttons = () => [...document.querySelectorAll("button")];
       await until(() =>
-        buttons().some((b) => b.textContent === "Discard changes"),
+        buttons().some((b) => b.textContent === "Discard"),
       );
       const discard = buttons().find(
-        (b) => b.textContent === "Discard changes",
+        (b) => b.textContent === "Discard",
       );
+      const save = buttons().find((b) => b.textContent === "Save changes");
+      assert.equal(save.type, "submit");
+      assert.equal(save.disabled, true);
+      assert.equal(discard.disabled, true);
       assert.equal(discard.type, "button");
       assert.ok(
         discard.classList.contains("secondary"),
@@ -97,6 +101,8 @@ for (const section of ["details", "profile-documents", "dreams"]) {
       const over = '😀'.repeat(section === 'profile-documents' ? max : max / 2) + 'x';
       field.value = over;
       field.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      assert.equal(save.disabled, false);
+      assert.equal(discard.disabled, false);
       const before = requests.length;
       field.form.requestSubmit();
       assert.equal(field.value, over);
@@ -133,6 +139,8 @@ for (const section of ["details", "profile-documents", "dreams"]) {
       }
       discard.click();
       assert.equal(field.value, baseline);
+      assert.equal(save.disabled, true);
+      assert.equal(discard.disabled, true);
       assert.equal(draft.dirty, false);
       assert.equal(requests.filter((r) => r.method === "PUT").length, 0);
     } finally {

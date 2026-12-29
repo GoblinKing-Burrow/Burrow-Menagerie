@@ -104,7 +104,7 @@ test("settings host surface creates exact catalog selection, draft and optional 
   );
   assert.equal(
     form.querySelector("button[type=submit]").textContent,
-    "Save resident",
+    "Save changes",
   );
   assert.equal(body.model, "exact/model");
   assert.equal(body.modelConnectionId, "conn");
@@ -190,6 +190,9 @@ test("reference upload preserves encoded original bytes", async () => {
   Object.defineProperty(upload, "files", { value: [file] });
   upload.dispatchEvent(event(d, "change"));
   await tick();
+  assert.equal(calls.some(([, i]) => i.method !== "GET"), false);
+  root.querySelector("button[type=submit]").click();
+  await tick();
   const body = JSON.parse(
     calls.find(
       ([p, i]) => p.endsWith("/reference-image") && i.method === "PUT",
@@ -255,6 +258,9 @@ test("reference preview, clipboard unnamed blob and no-image message", async () 
     [...panel.querySelectorAll("button")]
       .find((b) => b.textContent === "Paste")
       .click();
+    await tick();
+    assert.equal(calls.some(([, i]) => i.method !== "GET"), false);
+    root.querySelector("button[type=submit]").click();
     await tick();
     const body = JSON.parse(
       calls.find(
@@ -720,7 +726,7 @@ test("valid resident deep link opens resident editor on initial mount", async ()
   });
   await tick();
   assert.ok(calls.some(([p]) => p === "/residents/gerald"));
-  assert.match(root.querySelector("form").textContent, /Save resident/);
+  assert.match(root.querySelector("form").textContent, /Save changes/);
   assert.equal(
     [...root.querySelector("form").querySelectorAll("label")].some(
       (x) => x.textContent === "Model",
@@ -790,42 +796,40 @@ const avatarPaste = (d, root) => {
   root.querySelector(".menagerie-avatar .avatar-file-control").dispatchEvent(e);
   return file;
 };
-test("avatar reuses host optimization, saves only avatar, preserves drafts, updates preview/list and removes", async () => {
+test("Details stages and discards both name and avatar; avatar-only save and removal are explicit", async () => {
   const h = await avatarEditor();
   const { d, root, calls } = h;
   const name = root.querySelector('input[aria-label="Displayed name"]');
+  const writes = () => calls.filter(([, i]) => i.method !== "GET");
+  const preview = () => root.querySelector(".menagerie-avatar img")?.src;
   name.value = "Unsaved name";
   name.dispatchEvent(event(d, "input"));
-  assert.equal(h.draft.dirty, true);
   const file = avatarPaste(d, root);
   await tick();
   assert.deepEqual(h.optimized, [file]);
-  const writes = calls.filter(([, i]) => i.method === "PUT");
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0][0], "/residents/gerald/avatar");
-  assert.deepEqual(JSON.parse(writes[0][1].body), {
-    avatar: "data:image/webp;base64,bmV3",
-  });
-  assert.equal(
-    root.querySelector(".menagerie-avatar img").getAttribute("src"),
-    "data:image/webp;base64,bmV3",
-  );
-  assert.equal(
-    root
-      .querySelector('.menagerie-inventory button[aria-label="Gerald"]')
-      .getAttribute("aria-pressed"),
-    "true",
-  );
-  assert.equal(name.value, "Unsaved name");
+  assert.equal(preview(), "data:image/webp;base64,bmV3");
   assert.equal(h.draft.dirty, true);
+  assert.equal(writes().length, 0);
+  h.draft.discard();
+  assert.equal(name.value, "Gerald");
+  assert.equal(preview(), "data:image/webp;base64,b2xk");
+  assert.equal(h.draft.dirty, false);
+  avatarPaste(d, root);
+  await tick();
+  assert.equal(h.draft.dirty, true);
+  assert.equal(writes().length, 0);
+  assert.equal(await h.draft.save(), true);
+  assert.equal(writes().length, 1);
+  assert.equal(writes()[0][0], "/residents/gerald/avatar");
+  assert.deepEqual(JSON.parse(writes()[0][1].body), { avatar: preview() });
+  assert.equal(root.querySelector('.menagerie-inventory button[aria-label="Gerald"]').getAttribute("aria-pressed"), "true");
   avatarButton(root, "Remove image").click();
   await tick();
-  assert.equal(root.querySelector(".menagerie-avatar img"), null);
-  assert.deepEqual(
-    JSON.parse(calls.filter(([, i]) => i.method === "PUT").at(-1)[1].body),
-    { avatar: "" },
-  );
-  assert.equal(h.draft.dirty, true);
+  assert.equal(preview(), undefined);
+  assert.equal(writes().length, 1);
+  assert.equal(await h.draft.save(), true);
+  assert.deepEqual(JSON.parse(writes()[1][1].body), { avatar: "" });
+  assert.equal(h.draft.dirty, false);
   h.cleanup();
 });
 test("avatar file chooser processes image, failures retain preview and allow retry", async () => {
@@ -859,7 +863,7 @@ test("avatar file chooser processes image, failures retain preview and allow ret
   await tick();
   assert.match(
     h.root.querySelector(".menagerie-avatar [role=status]").textContent,
-    /Avatar saved/,
+    /Unsaved avatar change/,
   );
   h.cleanup();
 });
@@ -898,18 +902,14 @@ test("avatar API failures stay local and retry does not save resident profile", 
   });
   avatarPaste(x.d, x.root);
   await tick();
-  assert.match(
-    x.root.querySelector(".menagerie-avatar [role=alert]").textContent,
-    /Avatar unavailable/,
-  );
+  assert.equal(await x.draft.save(), false);
+  assert.match(x.root.querySelector("form > [role=alert]").textContent, /Avatar unavailable/);
   assert.equal(x.draft.busy, false);
+  assert.equal(x.draft.dirty, true);
   fail = false;
-  avatarPaste(x.d, x.root);
-  await tick();
-  assert.match(
-    x.root.querySelector(".menagerie-avatar [role=status]").textContent,
-    /Avatar saved/,
-  );
+  assert.equal(await x.draft.save(), true);
+  assert.equal(x.draft.dirty, false);
+  assert.equal(x.optimized.length, 1);
   x.cleanup();
 });
 

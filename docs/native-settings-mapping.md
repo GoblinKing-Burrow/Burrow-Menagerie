@@ -6,4 +6,4 @@ Menagerie keeps Details, Profile documents, Dreams and Autonomous visits in the 
 
 Details and Dreams place the inventory beside the form when the workspace has room. Details retains the native compact avatar and reference photo rows. Profile documents keeps the resident inventory and the SOUL.md and ORIENTATION.md choices in the configuration pane. The host's document layout gives the Markdown editor its own pane and stacks the panes in narrow workspaces.
 
-The host's unsaved-change guard covers resident, document and category navigation. Details, documents, Dreams and autonomous visits retain their own Save and Discard scopes. Image changes and Run Dream now retain their immediate actions.
+The host's unsaved-change guard covers resident, document and category navigation. Details, documents, Dreams and autonomous visits retain their own Save and Discard scopes. Image changes are staged with Details. Run Dream now remains an independent action.
