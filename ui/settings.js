@@ -242,12 +242,13 @@ export function mountSettings(ctx) {
       message("");
       publish();
     }
-    form.append(el("div", { className: "card-actions" }, discard, save), feedback);
+    if (ctx.sharedActions !== true) form.append(el("div", { className: "card-actions" }, discard, save));
+    form.append(feedback);
     form.addEventListener("input", changed);
     form.addEventListener("change", changed);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      state.save();
+      if (ctx.sharedActions !== true) state.save();
     });
     scopes.push(state);
     publish();
